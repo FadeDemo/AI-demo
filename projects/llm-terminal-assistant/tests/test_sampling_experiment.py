@@ -1,6 +1,7 @@
 import unittest
 from datetime import UTC, datetime
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.model import (
     InputTokensDetails,
     ModelRequest,
@@ -51,9 +52,11 @@ def build_inputs() -> list[ExperimentInput]:
 
 def build_config() -> ModelConfig:
     return ModelConfig(
-        api_key="test-key",
-        base_url="https://example.test/v1",
-        model="deepseek-flash",
+        client=ModelClientConfig(
+            api_key="test-key",
+            base_url="https://example.test/v1",
+            model="deepseek-flash",
+        ),
         model_profile=DEEPSEEK_V41_FLASH,
         provider="openai",
         reasoning_effort="low",

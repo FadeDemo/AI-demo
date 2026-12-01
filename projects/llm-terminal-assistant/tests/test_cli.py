@@ -10,6 +10,7 @@ from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
@@ -84,9 +85,7 @@ def configure_prompt_session(mock_session, prompts):
 class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.config = ModelConfig(
-            api_key="",
-            base_url="",
-            model="fake-model",
+            client=ModelClientConfig(api_key="", base_url="", model="fake-model"),
             model_profile=FAKE_MODEL_PROFILE,
         )
         self.budgeter = Budgeter(
@@ -103,7 +102,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
     ):
         usage = make_response("").usage
         client = FakeClient(
-            self.config,
+            self.config.client,
             scripted_events=[
                 TextDeltaEvent(delta="first "),
                 TextDeltaEvent(delta="second\n"),
@@ -188,8 +187,11 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
         config = replace(
             self.config,
             provider="openai",
-            api_key="test-key",
-            base_url="https://example.invalid/v1",
+            client=replace(
+                self.config.client,
+                api_key="test-key",
+                base_url="https://example.invalid/v1",
+            ),
         )
         for status, expected_reason in (
             (429, ModelResponseEndReason.RATE_LIMITED),
@@ -225,7 +227,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
                         )
 
                     send_http = Mock(side_effect=handle_request)
-                    client = OpenAIClient(config)
+                    client = OpenAIClient(config.client)
                     display_text = Mock()
                     async with httpx.AsyncClient(
                         transport=httpx.MockTransport(send_http), trust_env=False
@@ -391,7 +393,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
                     error = ModelResponseError(reason, "Service request failed.")
                     unread = TextDeltaEvent("must remain unread")
                     client = FakeClient(
-                        self.config,
+                        self.config.client,
                         scripted_events=[
                             *([TextDeltaEvent(partial)] if partial else []),
                             EndEvent(reason, error, None),
@@ -441,7 +443,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
         async def exercise(expected_reason, first_text):
             now = [100.0]
             closed = []
-            client = FakeClient(self.config)
+            client = FakeClient(self.config.client)
             encode = self.budgeter.request_encoder.encode_request
 
             def timed_encode(request):
@@ -514,7 +516,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
         async def exercise(preparation_seconds):
             now = [100.0]
             client = FakeClient(
-                self.config,
+                self.config.client,
                 scripted_events=[
                     EndEvent(ModelResponseEndReason.COMPLETED_NORMALLY, None, None)
                 ],
@@ -553,7 +555,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
                     min_reserved_recent_turns=1,
                     display_text=display,
                     clock=lambda: now[0],
-                    request_timeout_config=RequestTimeoutConfig(10.0, 30.0, 30.0, 5.0),
+                    request_timeout_config=RequestTimeoutConfig(30.0, 30.0, 5.0),
                 )
 
             self.assertEqual(
@@ -594,7 +596,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_total_deadline_is_not_reset_by_activity_and_includes_cleanup(self):
         now = [100.0]
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         usage = make_response("").usage
         reads, displayed, closures = [], [], []
         events = [
@@ -633,7 +635,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
                 min_reserved_recent_turns=1,
                 display_text=display,
                 clock=lambda: now[0],
-                request_timeout_config=RequestTimeoutConfig(10.0, 30.0, 30.0, 5.0),
+                request_timeout_config=RequestTimeoutConfig(30.0, 30.0, 5.0),
             )
 
         self.assertEqual(
@@ -659,11 +661,15 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
         config = replace(
             self.config,
             provider="openai",
-            api_key="test-key",
-            base_url="https://example.invalid/v1",
-            request_timeout_config=RequestTimeoutConfig(0.25, 30.0, 30.0, 120.0),
+            client=replace(
+                self.config.client,
+                api_key="test-key",
+                base_url="https://example.invalid/v1",
+                connect_timeout_seconds=0.25,
+            ),
+            request_timeout_config=RequestTimeoutConfig(30.0, 30.0, 120.0),
         )
-        client = OpenAIClient(config)
+        client = OpenAIClient(config.client)
         http_client = httpx.AsyncClient(trust_env=False)
         # 单独验证一次连接尝试；关闭 SDK 重试，避免真实退避等待。
         client.stream_client = AsyncOpenAI(
@@ -678,7 +684,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
         @contextmanager
         def record_connection_timeout(delay, shield=False):
             with original_fail_after(delay, shield=shield) as scope:
-                if delay == config.request_timeout_config.connect_seconds:
+                if delay == config.client.connect_timeout_seconds:
                     connection_scopes.append(scope)
                 yield scope
 
@@ -752,7 +758,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_budget_rejection_prevents_stream_creation_and_display(self):
         self.budgeter.model_limits = ModelLimits(context_window_tokens=1)
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         displayed = Mock()
 
         with (
@@ -786,9 +792,7 @@ class StreamConversationTurnTests(unittest.IsolatedAsyncioTestCase):
 class TalkTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.config = ModelConfig(
-            api_key="",
-            base_url="",
-            model="fake-model",
+            client=ModelClientConfig(api_key="", base_url="", model="fake-model"),
             model_profile=FAKE_MODEL_PROFILE,
             default_reserved_output_tokens=128,
             request_retry_config=RequestRetryConfig(max_attempts=1),
@@ -810,7 +814,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         *,
         expected_budget_checks: int | None = None,
     ):
-        client = FakeClient(self.config, scripted_responses=responses)
+        client = FakeClient(self.config.client, scripted_responses=responses)
         output = StringIO()
         with (
             patch(
@@ -842,7 +846,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_stream_talk(self, events, prompts):
         config = replace(self.config, stream_output_enabled=True)
-        client = FakeClient(config, scripted_events=events)
+        client = FakeClient(config.client, scripted_events=events)
         output = StringIO()
         upstream_send = client.send_stream
 
@@ -899,7 +903,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
     async def _assert_keyboard_cancellation(self, events, key_input):
         usage = make_response("").usage
         config = replace(self.config, stream_output_enabled=True)
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         waiting = asyncio.Event()
         closures, responses = [], []
         output = StringIO()
@@ -972,7 +976,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
 
     async def _assert_keyboard_timer_cleanup(self, fail_read):
         config = replace(self.config, stream_output_enabled=True)
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         handles = []
         loop = asyncio.get_running_loop()
         original_call_later = loop.call_later
@@ -1227,7 +1231,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             stream_output_enabled=True,
             request_timeout_config=timeout_config,
         )
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         loop = asyncio.get_running_loop()
         pending_read = loop.create_future()
         timeouts, steps, responses = [], [], []
@@ -1330,7 +1334,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         await self._assert_pending_stream_timeout(
-            timeout_config=RequestTimeoutConfig(10.0, 3.5, 30.0, 120.0),
+            timeout_config=RequestTimeoutConfig(3.5, 30.0, 120.0),
             events=[],
             expected_waits=[3.5],
             expected_reason=ModelResponseEndReason.FIRST_EVENT_TIMEOUT,
@@ -1340,7 +1344,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idle_timeout_interrupts_pending_read_and_preserves_progress(self):
         await self._assert_pending_stream_timeout(
-            timeout_config=RequestTimeoutConfig(10.0, 3.5, 30.0, 120.0),
+            timeout_config=RequestTimeoutConfig(3.5, 30.0, 120.0),
             events=[
                 TextDeltaEvent("partial answer"),
                 UsageEvent(make_response("").usage),
@@ -1368,7 +1372,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(stage_seconds=stage_seconds, events=events):
                     await self._assert_pending_stream_timeout(
                         timeout_config=RequestTimeoutConfig(
-                            10.0, stage_seconds, stage_seconds, 5.0
+                            stage_seconds, stage_seconds, 5.0
                         ),
                         events=events,
                         expected_waits=[5.0] * (len(events) + 1),
@@ -1382,7 +1386,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_read_failure_keeps_partial_text_and_displays_notice(self):
         config = replace(self.config, stream_output_enabled=True)
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         output = StringIO()
         closures = []
 
@@ -1420,7 +1424,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
 
     def test_main_interleaves_logs_without_changing_response_or_history(self):
         config = replace(self.config, stream_output_enabled=True)
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         output = StringIO()
         responses = []
         request_loops = []
@@ -1497,7 +1501,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_run_conversation_closes_client_when_model_request_raises(self):
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         failure = RuntimeError("model request failed")
         with (
             patch(
@@ -1550,7 +1554,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self, *, key_input=None, worker_failure=None
     ):
         config = replace(self.config, stream_output_enabled=False)
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         loop = asyncio.get_running_loop()
         loop_thread = get_ident()
         started, signal_seen, finished = (
@@ -1661,7 +1665,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
                 self.encoder.reset_mock()
                 text = f"请按顺序完成以下步骤\n\n1. 查询时间。\n2. 根据结果继续。{trailing_newline}"
                 client = FakeClient(
-                    self.config, scripted_responses=[make_response("Done")]
+                    self.config.client, scripted_responses=[make_response("Done")]
                 )
                 output = StringIO()
                 with (
@@ -1827,7 +1831,6 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             self.config,
             stream_output_enabled=False,
             request_timeout_config=RequestTimeoutConfig(
-                connect_seconds=1,
                 first_event_seconds=2,
                 stream_idle_seconds=2,
                 request_deadline_seconds=10,
@@ -1838,7 +1841,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             ToolCallRequest(f"time-{index}", "get_current_time", '{"timezone":"UTC"}')
             for index in range(tool_count)
         ]
-        client = FakeClient(config)
+        client = FakeClient(config.client)
         original_send = client.send
         stop_reasons = []
         output = StringIO()
@@ -1938,7 +1941,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         ]
         tool_response = make_response("Checking the time.", calls)
         client = FakeClient(
-            config,
+            config.client,
             scripted_responses=[tool_response, make_response("Unexpected follow-up")],
         )
         original_send = client.send

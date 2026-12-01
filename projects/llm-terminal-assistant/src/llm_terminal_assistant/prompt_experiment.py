@@ -461,7 +461,7 @@ def run_experiment(
                 "expected_behaviors": list(sample.expected_behaviors),
                 "messages": [asdict(message) for message in messages],
                 "provider": config.provider,
-                "model": config.model,
+                "model": config.client.model,
                 "parameters": {
                     "temperature": config.temperature,
                     "top_p": config.top_p,

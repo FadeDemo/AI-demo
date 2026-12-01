@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
+from llm_shared.config import ModelClientConfig
 
 from llm_terminal_assistant.model import (
     CURRENT_PROFILE_BY_API_MODEL_ID,
@@ -19,16 +20,11 @@ ENV_FILE = PROJECT_ROOT / ".env"
 
 @dataclass
 class RequestTimeoutConfig:
-    connect_seconds: float
     first_event_seconds: float
     stream_idle_seconds: float
     request_deadline_seconds: float
 
     def __post_init__(self):
-        if self.connect_seconds <= 0 or not math.isfinite(self.connect_seconds):
-            raise ValueError(
-                f"CONNECT_SECONDS must be a positive finite number, got {self.connect_seconds}."
-            )
         if self.first_event_seconds <= 0 or not math.isfinite(self.first_event_seconds):
             raise ValueError(
                 f"FIRST_EVENT_SECONDS must be a positive finite number, got {self.first_event_seconds}."
@@ -68,9 +64,7 @@ class RequestRetryConfig:
 
 @dataclass
 class ModelConfig:
-    api_key: str
-    base_url: str
-    model: str
+    client: ModelClientConfig
     model_profile: ModelProfile
     reasoning_effort: str | None = None
     provider: Literal["faked", "openai"] = "faked"
@@ -83,7 +77,6 @@ class ModelConfig:
     stream_output_enabled: bool = False
     request_timeout_config: RequestTimeoutConfig | None = None
     request_retry_config: RequestRetryConfig = field(default_factory=RequestRetryConfig)
-    sdk_max_retries: int | None = None
 
 
 def read_positive_int_env(name: str, default: int | None = None) -> int | None:
@@ -138,6 +131,7 @@ def load_model_config() -> ModelConfig:
     temperature = os.getenv("TEMPERATURE")
     top_p = os.getenv("TOP_P")
     stream_output_enabled = os.getenv("STREAM_OUTPUT_ENABLED", "false")
+    connect_timeout_seconds = None
     request_timeout_config = None
     if any(
         os.getenv(name) is not None
@@ -148,8 +142,8 @@ def load_model_config() -> ModelConfig:
             "REQUEST_DEADLINE_SECONDS",
         )
     ):
+        connect_timeout_seconds = read_float_env("CONNECT_SECONDS", 10.0)
         request_timeout_config = RequestTimeoutConfig(
-            connect_seconds=read_float_env("CONNECT_SECONDS", 10.0),
             first_event_seconds=read_float_env("FIRST_EVENT_SECONDS", 30.0),
             stream_idle_seconds=read_float_env("STREAM_IDLE_SECONDS", 30.0),
             request_deadline_seconds=read_float_env("REQUEST_DEADLINE_SECONDS", 120.0),
@@ -193,10 +187,20 @@ def load_model_config() -> ModelConfig:
                 f"STREAM_OUTPUT_ENABLED must be a boolean, got {stream_output_enabled}."
             )
         stream_output_enabled = stream_output_enabled == "true"
+    sdk_max_retries = read_nonnegative_int_env("SDK_MAX_RETRIES")
+    try:
+        client_config = ModelClientConfig(
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            connect_timeout_seconds=connect_timeout_seconds,
+            sdk_max_retries=sdk_max_retries,
+        )
+    except ValueError as error:
+        raise ValueError(f"CONNECT_SECONDS: {error}") from error
+
     return ModelConfig(
-        api_key=api_key,
-        base_url=base_url,
-        model=model,
+        client=client_config,
         provider=provider,
         reasoning_effort=reasoning_effort,
         temperature=temperature,
@@ -206,5 +210,4 @@ def load_model_config() -> ModelConfig:
         stream_output_enabled=stream_output_enabled,
         request_timeout_config=request_timeout_config,
         request_retry_config=request_retry_config,
-        sdk_max_retries=read_nonnegative_int_env("SDK_MAX_RETRIES"),
     )

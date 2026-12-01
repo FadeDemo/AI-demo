@@ -1,14 +1,13 @@
 from collections.abc import AsyncGenerator
 from typing import Protocol
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.model import ModelRequest, ModelResponse
 from llm_shared.stream.events import StreamEvent
 
-from llm_terminal_assistant.config import ModelConfig
-
 
 class ModelClient(Protocol):
-    def __init__(self, config: ModelConfig):
+    def __init__(self, config: ModelClientConfig):
         self.api_key = config.api_key
         self.base_url = config.base_url
         self.model = config.model

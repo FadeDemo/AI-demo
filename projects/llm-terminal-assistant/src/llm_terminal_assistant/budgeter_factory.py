@@ -10,7 +10,7 @@ from llm_terminal_assistant.model import (
 
 
 def create_budgeter(config: ModelConfig) -> Budgeter:
-    if config.model == FAKE_MODEL_ID:
+    if config.client.model == FAKE_MODEL_ID:
         if config.provider != "faked":
             raise ValueError("The fake model requires the faked provider.")
 
@@ -28,7 +28,7 @@ def create_budgeter(config: ModelConfig) -> Budgeter:
 
     model_profile = config.model_profile
     if model_profile is None:
-        raise ValueError(f"Model profile for {config.model} not found.")
+        raise ValueError(f"Model profile for {config.client.model} not found.")
 
     from llm_terminal_assistant.adapter.huggingface_tokenizer import (
         HuggingFaceTokenCounter,

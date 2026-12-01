@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 
 from llm_terminal_assistant.budgeter_factory import create_budgeter
@@ -12,9 +13,7 @@ from llm_terminal_assistant.model import FAKE_MODEL_ID, FAKE_MODEL_PROFILE
 
 def make_config(provider: str = "faked") -> ModelConfig:
     return ModelConfig(
-        api_key="",
-        base_url="",
-        model=FAKE_MODEL_ID,
+        client=ModelClientConfig(api_key="", base_url="", model=FAKE_MODEL_ID),
         model_profile=FAKE_MODEL_PROFILE,
         provider=provider,
     )

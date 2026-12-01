@@ -163,7 +163,7 @@ def run_experiment(
                     "input_id": experiment_input.input_id,
                     "input": experiment_input.prompt,
                     "provider": config.provider,
-                    "model": config.model,
+                    "model": config.client.model,
                     "varied_parameter": parameter,
                     "parameter_value": value,
                     "parameters": {

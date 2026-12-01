@@ -6,6 +6,7 @@ from dataclasses import replace
 from threading import Event
 from unittest.mock import Mock
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
@@ -28,13 +29,12 @@ from llm_terminal_assistant.budgeter import (
     BudgetRejectionReason,
 )
 from llm_terminal_assistant.cli import send_conversation_turn
-from llm_terminal_assistant.config import ModelConfig
 from llm_terminal_assistant.conversation import (
     ConversationTurn,
     build_tool_followup_request,
     trim_history,
 )
-from llm_terminal_assistant.model import FAKE_MODEL_PROFILE, ModelLimits
+from llm_terminal_assistant.model import ModelLimits
 from llm_terminal_assistant.request_control import (
     RequestStoppedError,
     RequestStopReason,
@@ -804,12 +804,7 @@ class ToolFollowupRequestTests(unittest.TestCase):
         write_response = self.make_response(text="Trying a write.", calls=[write_call])
         final_response = self.make_response(text="Write request rejected.", calls=[])
         client = FakeClient(
-            ModelConfig(
-                api_key=credential,
-                base_url="",
-                model="fake-model",
-                model_profile=FAKE_MODEL_PROFILE,
-            ),
+            ModelClientConfig(api_key=credential, base_url="", model="fake-model"),
             scripted_responses=[read_response, write_response, final_response],
         )
         budgeter, encoder = self.make_sending_budgeter()

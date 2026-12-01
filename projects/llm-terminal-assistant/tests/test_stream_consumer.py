@@ -3,6 +3,7 @@ import unittest
 from functools import partial
 from unittest.mock import patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
@@ -16,8 +17,7 @@ from llm_shared.model import (
 from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 
 from llm_terminal_assistant.adapter.fake_client import FakeClient
-from llm_terminal_assistant.config import ModelConfig, RequestTimeoutConfig
-from llm_terminal_assistant.model import FAKE_MODEL_PROFILE
+from llm_terminal_assistant.config import RequestTimeoutConfig
 from llm_terminal_assistant.stream.consumer import consume_stream
 
 
@@ -51,7 +51,7 @@ class StreamConsumerTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_event_switches_to_idle_timeout_without_requiring_nonempty_text(
         self,
     ):
-        config = RequestTimeoutConfig(10.0, 3.5, 30.0, 120.0)
+        config = RequestTimeoutConfig(3.5, 30.0, 120.0)
         for first_event in (
             TextDeltaEvent("answer"),
             TextDeltaEvent(""),
@@ -119,7 +119,7 @@ class StreamConsumerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(closures, [True])
 
     async def test_idle_budget_starts_at_receipt_and_resets_for_each_event(self):
-        config = RequestTimeoutConfig(10.0, 30.0, 5.0, 120.0)
+        config = RequestTimeoutConfig(30.0, 5.0, 120.0)
         now = [10.0]
         reads, closures, displayed = [], [], []
         events = [
@@ -171,7 +171,7 @@ class StreamConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(closures, [True])
 
     async def test_expired_idle_budget_stops_before_reading_an_immediate_event(self):
-        config = RequestTimeoutConfig(10.0, 30.0, 5.0, 120.0)
+        config = RequestTimeoutConfig(30.0, 5.0, 120.0)
         for display_seconds in (5.0, 6.0):
             with self.subTest(display_seconds=display_seconds):
                 now = [10.0]
@@ -240,12 +240,7 @@ class StreamConsumerTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         client = FakeClient(
-            ModelConfig(
-                api_key="",
-                base_url="",
-                model="fake-model",
-                model_profile=FAKE_MODEL_PROFILE,
-            ),
+            ModelClientConfig(api_key="", base_url="", model="fake-model"),
             scripted_events=[
                 TextDeltaEvent(delta=""),
                 UsageEvent(usage=self.usage),
@@ -492,7 +487,7 @@ class StreamConsumerTests(unittest.IsolatedAsyncioTestCase):
                 self.usage,
             ),
         ]
-        for timeout_config in (None, RequestTimeoutConfig(10.0, 30.0, 30.0, 120.0)):
+        for timeout_config in (None, RequestTimeoutConfig(30.0, 30.0, 120.0)):
             for events, text, usage in cases:
                 with self.subTest(timeout_config=timeout_config, events=events):
                     await exercise(events, text, usage, timeout_config)

@@ -3,6 +3,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     ModelOutputFormat,
@@ -212,9 +213,11 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         config = ModelConfig(
-            api_key="test-key",
-            base_url="https://example.invalid",
-            model="deepseek-flash",
+            client=ModelClientConfig(
+                api_key="test-key",
+                base_url="https://example.invalid",
+                model="deepseek-flash",
+            ),
             model_profile=DEEPSEEK_V41_FLASH_1017,
             provider="openai",
         )
@@ -228,7 +231,7 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
             ):
                 sync_constructor.return_value.responses = RecordingResponses()
                 async_constructor.return_value.responses = RecordingAsyncResponses()
-                client = OpenAIClient(config)
+                client = OpenAIClient(config.client)
                 sync_constructor.assert_not_called()
                 async_constructor.assert_not_called()
                 self.assertIsNone(client.client)
@@ -250,8 +253,8 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     if streaming in call_order:
                         expected_kwargs = {
-                            "api_key": config.api_key,
-                            "base_url": config.base_url,
+                            "api_key": config.client.api_key,
+                            "base_url": config.client.base_url,
                         }
                         if streaming:
                             expected_kwargs["max_retries"] = 0
@@ -263,9 +266,11 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_factory_applies_configured_sdk_retries_only_to_sync_client(self):
         config = ModelConfig(
-            api_key="test-key",
-            base_url="https://example.invalid",
-            model="deepseek-flash",
+            client=ModelClientConfig(
+                api_key="test-key",
+                base_url="https://example.invalid",
+                model="deepseek-flash",
+            ),
             model_profile=DEEPSEEK_V41_FLASH_1017,
             provider="openai",
         )
@@ -280,7 +285,10 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                     sync_constructor.return_value.responses = RecordingResponses()
                     async_constructor.return_value.responses = RecordingAsyncResponses()
                     client = create_model_client(
-                        replace(config, sdk_max_retries=retries)
+                        replace(
+                            config,
+                            client=replace(config.client, sdk_max_retries=retries),
+                        )
                     )
                     for streaming in (stream_first, not stream_first):
                         if streaming:
@@ -292,22 +300,24 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(client.send(request).text, "response")
 
                     sync_constructor.assert_called_once_with(
-                        api_key=config.api_key,
-                        base_url=config.base_url,
+                        api_key=config.client.api_key,
+                        base_url=config.client.base_url,
                         max_retries=retries,
                     )
                     async_constructor.assert_called_once_with(
-                        api_key=config.api_key,
-                        base_url=config.base_url,
+                        api_key=config.client.api_key,
+                        base_url=config.client.base_url,
                         max_retries=0,
                     )
                     self.assertEqual(client.constructor_kwargs["max_retries"], retries)
 
     async def test_aclose_closes_only_created_clients(self):
         config = ModelConfig(
-            api_key="test-key",
-            base_url="https://example.invalid",
-            model="deepseek-flash",
+            client=ModelClientConfig(
+                api_key="test-key",
+                base_url="https://example.invalid",
+                model="deepseek-flash",
+            ),
             model_profile=DEEPSEEK_V41_FLASH_1017,
             provider="openai",
         )
@@ -331,7 +341,7 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                     "openai.AsyncOpenAI", return_value=async_client
                 ) as async_constructor,
             ):
-                client = OpenAIClient(config)
+                client = OpenAIClient(config.client)
                 if use_sync:
                     client.send(request)
                 if use_async:
@@ -362,12 +372,15 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
 
         original_defaults = DEFAULT_TIMEOUT.as_dict()
         config = ModelConfig(
-            api_key="test-key",
-            base_url="https://example.invalid",
-            model="deepseek-flash",
+            client=ModelClientConfig(
+                api_key="test-key",
+                base_url="https://example.invalid",
+                model="deepseek-flash",
+                connect_timeout_seconds=0.25,
+            ),
             model_profile=DEEPSEEK_V41_FLASH_1017,
             provider="openai",
-            request_timeout_config=RequestTimeoutConfig(0.25, 2.0, 3.0, 4.0),
+            request_timeout_config=RequestTimeoutConfig(2.0, 3.0, 4.0),
         )
 
         with (
@@ -376,7 +389,7 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
         ):
             sync_constructor.return_value.responses = RecordingResponses()
             async_constructor.return_value.responses = RecordingAsyncResponses()
-            client = OpenAIClient(config)
+            client = create_model_client(config)
             request = ModelRequest(input=[], reserved_output_tokens=20)
             client.send(request)
             events = [event async for event in client.send_stream(request)]

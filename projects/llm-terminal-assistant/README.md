@@ -397,7 +397,7 @@ PROVIDER=faked MODEL=fake-model STREAM_OUTPUT_ENABLED=true \
 
 ### SDK 内置重试
 
-`load_model_config()` 将应用环境变量 `SDK_MAX_RETRIES` 读取到 `ModelConfig.sdk_max_retries`，`adapter/openai_client.py` 创建同步 OpenAI Python SDK 客户端时，将该值传给 SDK 的 `max_retries`。未设置环境变量时，该字段为 `None`，客户端不覆盖 SDK 默认值。终端对话、采样实验和 Prompt 实验均通过客户端工厂读取这份配置。所有 SDK 重试设置均从配置对象取得，`OpenAIClient` 的构造方法只接收 `config`。
+`load_model_config()` 将应用环境变量 `SDK_MAX_RETRIES` 读取到共享的 `ModelClientConfig`，它保存在 `ModelConfig.client` 中。`adapter/openai_client.py` 创建同步 OpenAI Python SDK 客户端时，将该值传给 SDK 的 `max_retries`。未设置环境变量时，该字段为 `None`，客户端不覆盖 SDK 默认值。终端对话、采样实验和 Prompt 实验均通过客户端工厂读取这份配置。所有 SDK 重试设置均从配置对象取得，`OpenAIClient` 的构造方法只接收 `config`。
 
 流式调用创建 `AsyncOpenAI` 客户端时仍固定设置 `max_retries=0`，环境变量不能打开流式 SDK 内部重试。流式请求的尝试次数、退避等待和停止由应用的 `RequestRetryConfig` 控制，避免 SDK 内置重试产生额外的未计数尝试。同步 SDK 重试与应用重试分开配置，非流式调用仍未接入应用级网络重试循环。
 

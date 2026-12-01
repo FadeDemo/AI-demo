@@ -2,6 +2,9 @@ import os
 import unittest
 from unittest.mock import patch
 
+from llm_shared.config import ModelClientConfig
+
+from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import (
     ModelConfig,
     RequestRetryConfig,
@@ -14,16 +17,14 @@ from llm_terminal_assistant.tools.loop import ToolLoopLimits
 
 class RequestTimeoutConfigTests(unittest.TestCase):
     def test_accepts_independent_finite_positive_durations(self):
-        config = RequestTimeoutConfig(0.25, 2.5, 10.0, 1.0)
+        config = RequestTimeoutConfig(2.5, 10.0, 1.0)
 
-        self.assertEqual(config.connect_seconds, 0.25)
         self.assertEqual(config.first_event_seconds, 2.5)
         self.assertEqual(config.stream_idle_seconds, 10.0)
         self.assertEqual(config.request_deadline_seconds, 1.0)
 
     def test_rejects_invalid_duration_in_each_field(self):
         valid = {
-            "connect_seconds": 1.0,
             "first_event_seconds": 2.0,
             "stream_idle_seconds": 3.0,
             "request_deadline_seconds": 4.0,
@@ -60,19 +61,24 @@ class ModelConfigTests(unittest.TestCase):
     def test_missing_timeout_settings_leave_timeout_config_unset(self):
         config = self.load_config()
 
+        self.assertIsInstance(config.client, ModelClientConfig)
+        self.assertIsNone(config.client.connect_timeout_seconds)
         self.assertIsNone(config.request_timeout_config)
 
     def test_each_timeout_setting_enables_config_with_defaults_for_missing_fields(self):
         cases = (
-            ("CONNECT_SECONDS", RequestTimeoutConfig(0.25, 30.0, 30.0, 120.0)),
-            ("FIRST_EVENT_SECONDS", RequestTimeoutConfig(10.0, 0.25, 30.0, 120.0)),
-            ("STREAM_IDLE_SECONDS", RequestTimeoutConfig(10.0, 30.0, 0.25, 120.0)),
-            ("REQUEST_DEADLINE_SECONDS", RequestTimeoutConfig(10.0, 30.0, 30.0, 0.25)),
+            ("CONNECT_SECONDS", 0.25, RequestTimeoutConfig(30.0, 30.0, 120.0)),
+            ("FIRST_EVENT_SECONDS", 10.0, RequestTimeoutConfig(0.25, 30.0, 120.0)),
+            ("STREAM_IDLE_SECONDS", 10.0, RequestTimeoutConfig(30.0, 0.25, 120.0)),
+            ("REQUEST_DEADLINE_SECONDS", 10.0, RequestTimeoutConfig(30.0, 30.0, 0.25)),
         )
-        for name, expected in cases:
+        for name, expected_connect, expected in cases:
             with self.subTest(name=name):
                 config = self.load_config({name: "0.25"})
 
+                self.assertEqual(
+                    config.client.connect_timeout_seconds, expected_connect
+                )
                 self.assertEqual(config.request_timeout_config, expected)
 
     def test_invalid_timeout_settings_identify_the_configuration_item(self):
@@ -89,13 +95,29 @@ class ModelConfigTests(unittest.TestCase):
                 ):
                     self.load_config({name: value})
 
+    def test_loaded_client_settings_reach_openai_factory(self):
+        config = self.load_config(
+            {
+                "MODEL": "deepseek-flash",
+                "PROVIDER": "openai",
+                "CONNECT_SECONDS": "0.25",
+                "SDK_MAX_RETRIES": "0",
+            }
+        )
+
+        client = create_model_client(config)
+
+        self.assertEqual(client.model, "deepseek-flash")
+        self.assertEqual(client.constructor_kwargs["timeout"].connect, 0.25)
+        self.assertEqual(client.constructor_kwargs["max_retries"], 0)
+
     def test_missing_retry_settings_use_defaults(self):
         config = self.load_config()
 
         self.assertEqual(config.request_retry_config, RequestRetryConfig(3, 1.0, 8.0))
 
     def test_missing_sdk_retry_setting_preserves_sdk_default(self):
-        self.assertIsNone(self.load_config().sdk_max_retries)
+        self.assertIsNone(self.load_config().client.sdk_max_retries)
 
     def test_sdk_retries_allow_zero_and_remain_independent_of_application_attempts(
         self,
@@ -105,7 +127,7 @@ class ModelConfigTests(unittest.TestCase):
                 config = self.load_config(
                     {"SDK_MAX_RETRIES": str(value), "MAX_ATTEMPTS": "2"}
                 )
-                self.assertEqual(config.sdk_max_retries, value)
+                self.assertEqual(config.client.sdk_max_retries, value)
                 self.assertEqual(config.request_retry_config.max_attempts, 2)
 
     def test_invalid_sdk_retries_identify_the_configuration_item(self):
@@ -148,7 +170,7 @@ class ModelConfigTests(unittest.TestCase):
     def test_deepseek_api_id_resolves_to_1017_profile(self):
         config = self.load_config({"MODEL": "deepseek-flash", "PROVIDER": "openai"})
 
-        self.assertEqual(config.model, "deepseek-flash")
+        self.assertEqual(config.client.model, "deepseek-flash")
         self.assertIs(config.model_profile, DEEPSEEK_V41_FLASH_1017)
 
     def test_stream_output_setting_parses_booleans_ignoring_case_and_whitespace(self):

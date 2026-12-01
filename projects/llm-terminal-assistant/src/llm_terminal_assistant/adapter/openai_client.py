@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
 from httpx import ReadTimeout, Timeout
+from llm_shared.config import ModelClientConfig
 from llm_shared.model import (
     InputTokensDetails,
     ModelRequest,
@@ -27,7 +28,6 @@ from llm_terminal_assistant.adapter.protocol_mapping import (
     to_openai_responses_input_item,
 )
 from llm_terminal_assistant.client import ModelClient
-from llm_terminal_assistant.config import ModelConfig
 
 if TYPE_CHECKING:
     from openai.types.responses import Response
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 class OpenAIClient(ModelClient):
-    def __init__(self, config: ModelConfig):
+    def __init__(self, config: ModelClientConfig):
         self.client = None
         self.stream_client = None
 
@@ -45,11 +45,11 @@ class OpenAIClient(ModelClient):
             "api_key": self.api_key,
             "base_url": self.base_url,
         }
-        if config.request_timeout_config is not None:
+        if config.connect_timeout_seconds is not None:
             from openai import DEFAULT_TIMEOUT
 
             timeout = Timeout(DEFAULT_TIMEOUT)
-            timeout.connect = config.request_timeout_config.connect_seconds
+            timeout.connect = config.connect_timeout_seconds
             self.constructor_kwargs["timeout"] = timeout
         if config.sdk_max_retries is not None:
             self.constructor_kwargs["max_retries"] = config.sdk_max_retries

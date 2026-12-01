@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.model import (
     InputTokensDetails,
     ModelRequest,
@@ -57,9 +58,11 @@ class RecordingClient:
 
 def build_config() -> ModelConfig:
     return ModelConfig(
-        api_key="test-key",
-        base_url="https://example.test/v1",
-        model="deepseek-flash",
+        client=ModelClientConfig(
+            api_key="test-key",
+            base_url="https://example.test/v1",
+            model="deepseek-flash",
+        ),
         model_profile=DEEPSEEK_V41_FLASH,
         provider="openai",
         reasoning_effort="low",
@@ -74,7 +77,10 @@ class PromptExperimentTests(unittest.TestCase):
 
     def test_cli_passes_loaded_sdk_retry_config_unchanged_to_factory(self):
         for retries in (None, 0, 4):
-            loaded_config = replace(build_config(), sdk_max_retries=retries)
+            config = build_config()
+            loaded_config = replace(
+                config, client=replace(config.client, sdk_max_retries=retries)
+            )
             with (
                 self.subTest(retries=retries),
                 patch(
@@ -104,7 +110,7 @@ class PromptExperimentTests(unittest.TestCase):
                 factory.assert_called_once_with(loaded_config)
                 self.assertIs(factory.call_args.args[0], loaded_config)
                 self.assertIs(experiment.call_args.kwargs["config"], loaded_config)
-                self.assertEqual(loaded_config.sdk_max_retries, retries)
+                self.assertEqual(loaded_config.client.sdk_max_retries, retries)
 
     def test_loads_fixed_evaluation_and_two_prompt_versions(self):
         self.assertEqual(len(self.samples), 12)

@@ -7,6 +7,7 @@ from io import StringIO
 from threading import Event
 from unittest.mock import Mock, patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
@@ -97,7 +98,10 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.now = 100.0
         self.displayed = []
-        self.config = ModelConfig(AUTH, "", "fake-model", FAKE_MODEL_PROFILE)
+        self.config = ModelConfig(
+            client=ModelClientConfig(AUTH, "", "fake-model"),
+            model_profile=FAKE_MODEL_PROFILE,
+        )
         self.budgeter = Budgeter(
             token_counter=CodePointTokenCounter(),
             request_encoder=FakeModelRequestEncoder(),
@@ -132,7 +136,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
         return await send_stream_conversation_turn(**options)
 
     def stream_client(self, attempts):
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         closed = []
 
         async def stream(request):
@@ -279,7 +283,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def assert_stream_stop(self, stop):
         self.now = 100.0
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         scopes, closed = [], []
         waiting = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -314,7 +318,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
                 self.stream_turn(
                     client,
                     request_retry_config=RequestRetryConfig(max_attempts=1),
-                    request_timeout_config=RequestTimeoutConfig(10, 30, 30, 120),
+                    request_timeout_config=RequestTimeoutConfig(30, 30, 120),
                 )
             )
             try:
@@ -387,7 +391,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
         executor = ToolExecutor(registry)
         arguments = json.dumps({"text": USER})
         client = FakeClient(
-            self.config,
+            self.config.client,
             scripted_responses=[
                 ModelResponse(
                     BODY,
@@ -479,7 +483,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
     def test_stopped_or_raised_complete_response_request_still_has_one_summary(self):
         for outcome in ("sdk_error", "cancel", "budget", "loop_limit"):
             with self.subTest(outcome=outcome):
-                client = FakeClient(self.config)
+                client = FakeClient(self.config.client)
                 overrides = {}
                 if outcome == "sdk_error":
                     error = RuntimeError(RAW_ERROR)
@@ -503,7 +507,7 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
                     )
                 else:
                     client = FakeClient(
-                        self.config,
+                        self.config.client,
                         scripted_responses=[
                             ModelResponse(
                                 BODY,

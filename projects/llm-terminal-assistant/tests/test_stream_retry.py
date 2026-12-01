@@ -8,6 +8,7 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
+from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
@@ -48,9 +49,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
         self.now = 100.0
         self.displayed = []
         self.config = ModelConfig(
-            api_key="",
-            base_url="",
-            model="fake-model",
+            client=ModelClientConfig(api_key="", base_url="", model="fake-model"),
             model_profile=FAKE_MODEL_PROFILE,
         )
         self.budgeter = Budgeter(
@@ -88,7 +87,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
         return await send_stream_conversation_turn(**options)
 
     def scripted_client(self, attempts, *, read_seconds=0.0, close_seconds=0.0):
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
         steps = []
 
         async def stream(request):
@@ -211,7 +210,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
         body = "TEST_BODY_NOT_FOR_LOGS"
         credential = "FAKE_CREDENTIAL_NOT_FOR_LOGS"
         raw_error = "TEST_SERVICE_ERROR_NOT_FOR_LOGS"
-        client = FakeClient(replace(self.config, api_key=credential))
+        client = FakeClient(replace(self.config.client, api_key=credential))
         steps = []
 
         async def stream(request):
@@ -413,7 +412,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
             response, trim_result = await self.run_turn(
                 client,
                 request_retry_config=RequestRetryConfig(4, 2.0, 3.0),
-                request_timeout_config=RequestTimeoutConfig(10, 30, 30, 120),
+                request_timeout_config=RequestTimeoutConfig(30, 30, 120),
             )
 
         check.assert_called_once_with(trim_result.request)
@@ -545,9 +544,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
                 ) as captured:
                     response, _ = await self.run_turn(
                         client,
-                        request_timeout_config=RequestTimeoutConfig(
-                            10, 30, 30, deadline
-                        ),
+                        request_timeout_config=RequestTimeoutConfig(30, 30, deadline),
                     )
 
                 fields = self.attempt_log_fields(captured)
@@ -584,7 +581,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
         response, _ = await self.run_turn(
             client,
             sleep=sleep,
-            request_timeout_config=RequestTimeoutConfig(10, 30, 30, 10),
+            request_timeout_config=RequestTimeoutConfig(30, 30, 10),
         )
 
         sleep.assert_awaited_once_with(0.5)
@@ -625,7 +622,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
                 self.run_turn(
                     client,
                     sleep=waiting,
-                    request_timeout_config=RequestTimeoutConfig(10, 30, 30, 10),
+                    request_timeout_config=RequestTimeoutConfig(30, 30, 10),
                 ),
                 name="test-stream-retry-deadline",
             )
@@ -800,7 +797,7 @@ class StreamRetryTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         pending_close = asyncio.get_running_loop().create_future()
         cleanup_tasks, steps = [], []
-        client = FakeClient(self.config)
+        client = FakeClient(self.config.client)
 
         async def stream(request):
             client.requests.append(request)

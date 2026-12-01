@@ -14,7 +14,7 @@ DATA_DIR = PROJECT_DIR / "samples" / "token-counting"
 def main():
     model_config = load_model_config()
     print(
-        f"Using model: {model_config.model}, repository: {model_config.model_profile.repository}, revision: {model_config.model_profile.revision}, transformers version: {version('transformers')}, tokenizers version: {version('tokenizers')}"
+        f"Using model: {model_config.client.model}, repository: {model_config.model_profile.repository}, revision: {model_config.model_profile.revision}, transformers version: {version('transformers')}, tokenizers version: {version('tokenizers')}"
     )
     tokenizer = load_huggingface_tokenizer(model_config.model_profile)
     token_counter = HuggingFaceTokenCounter(tokenizer=tokenizer)
