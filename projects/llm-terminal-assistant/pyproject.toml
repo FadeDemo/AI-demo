@@ -22,7 +22,7 @@ sampling-experiment = "llm_terminal_assistant.sampling_experiment:main"
 token-count = "llm_terminal_assistant.token_count_cli:main"
 
 [project.optional-dependencies]
-openai = ["openai>=2.53.0"]
+openai = ["llm-shared[openai]"]
 token-counting = ["transformers>=4.46.3,<5"]
 
 [build-system]

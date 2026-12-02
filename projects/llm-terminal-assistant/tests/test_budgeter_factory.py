@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from llm_shared.adapter.fake_client import FakeClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 
@@ -28,6 +29,7 @@ class BudgeterFactoryTests(unittest.TestCase):
         ):
             budgeter = create_budgeter(config)
             client = create_model_client(config)
+        self.assertIsInstance(client, FakeClient)
         response, trim_result = send_conversation_turn(
             client=client,
             budgeter=budgeter,

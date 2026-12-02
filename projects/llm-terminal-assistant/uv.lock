@@ -296,6 +296,19 @@ name = "llm-shared"
 version = "0.1.0"
 source = { editable = "../llm-shared" }
 
+[package.optional-dependencies]
+openai = [
+    { name = "httpx" },
+    { name = "openai" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.28.1" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=2.53.0" },
+]
+provides-extras = ["openai"]
+
 [[package]]
 name = "llm-terminal-assistant"
 version = "0.1.0"
@@ -310,7 +323,7 @@ dependencies = [
 
 [package.optional-dependencies]
 openai = [
-    { name = "openai" },
+    { name = "llm-shared", extra = ["openai"] },
 ]
 token-counting = [
     { name = "transformers" },
@@ -326,7 +339,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "llm-shared", editable = "../llm-shared" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=2.53.0" },
+    { name = "llm-shared", extras = ["openai"], marker = "extra == 'openai'", editable = "../llm-shared" },
     { name = "prompt-toolkit", specifier = ">=3.0.50,<4" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
     { name = "transformers", marker = "extra == 'token-counting'", specifier = ">=4.46.3,<5" },

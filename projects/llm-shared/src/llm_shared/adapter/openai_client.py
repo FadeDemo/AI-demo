@@ -4,6 +4,10 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
 from httpx import ReadTimeout, Timeout
+from openai import APIConnectionError, APIStatusError
+
+from llm_shared.adapter.protocol_mapping import to_openai_responses_input_item
+from llm_shared.client import ModelClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.model import (
     InputTokensDetails,
@@ -22,12 +26,6 @@ from llm_shared.stream.events import (
     UsageEvent,
 )
 from llm_shared.tools.protocol import ToolCallRequest
-from openai import APIConnectionError, APIStatusError
-
-from llm_terminal_assistant.adapter.protocol_mapping import (
-    to_openai_responses_input_item,
-)
-from llm_terminal_assistant.client import ModelClient
 
 if TYPE_CHECKING:
     from openai.types.responses import Response

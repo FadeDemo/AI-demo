@@ -6,7 +6,7 @@
 
 ## 协议映射与编码职责
 
-`adapter/protocol_mapping.py` 集中维护项目输入类型到目标格式的映射，函数名标明目标格式：
+OpenAI Responses API 的输入映射位于共享包的 `llm_shared.adapter.protocol_mapping`；DeepSeek 本地编码器的消息映射位于终端助手的 `adapter/protocol_mapping.py`。函数职责如下：
 
 - `to_openai_responses_input_item` 转换单个输入项，目标是 OpenAI Responses API 的输入格式。普通消息保留 `role`、`content`；工具调用转换为该 API 的 `function_call`；工具结果转换为该 API 的 `function_call_output`，两者通过 `call_id` 对应。
 - Fake 客户端的预算编码复用上述输入映射，并编码工具定义。这是项目选择的 Fake 编码格式。

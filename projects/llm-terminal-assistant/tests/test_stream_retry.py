@@ -8,6 +8,7 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
+from llm_shared.adapter.fake_client import FakeClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -21,7 +22,6 @@ from llm_shared.model import (
 from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 from prompt_toolkit.input import create_pipe_input
 
-from llm_terminal_assistant.adapter.fake_client import FakeClient
 from llm_terminal_assistant.adapter.fake_model import (
     CodePointTokenCounter,
     FakeModelRequestEncoder,

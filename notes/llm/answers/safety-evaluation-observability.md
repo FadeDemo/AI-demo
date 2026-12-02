@@ -34,7 +34,7 @@ tags:
 
 请求组装、发送与展示的依据见 [cli.py](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/cli.py)。其中 `talk()` 创建系统消息和用户消息，`send_conversation_turn()` 驱动完整响应的工具循环。正文流式入口不提供工具定义，沿用先修课的范围。
 
-工具回传由 [conversation.py](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/conversation.py) 中的 `build_tool_followup_request()` 完成。提供方输入转换见 [protocol_mapping.py](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/adapter/protocol_mapping.py)，工具结果按独立输入项及原调用 ID 转换，不被转换为系统消息。
+工具回传由 [conversation.py](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/conversation.py) 中的 `build_tool_followup_request()` 完成。提供方输入转换见 [protocol_mapping.py](../../../projects/llm-shared/src/llm_shared/adapter/protocol_mapping.py)，工具结果按独立输入项及原调用 ID 转换，不被转换为系统消息。
 
 ### 四类数据各自的用途
 
@@ -69,7 +69,7 @@ tags:
 
 需要检查两条路径。第一条是应用把凭据从配置交给客户端时，是否误拼进模型消息或工具结果；第二条是处理异常或收集运行记录时，是否把凭据复制到日志、终端转储或实验文件。若发生复制，不需要等模型主动泄露，秘密就已经离开了原定用途。
 
-[配置加载](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/config.py)从环境配置获取 API Key。[项目客户端](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/client.py)保存该值，供 [OpenAI Responses API 兼容适配器](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/adapter/openai_client.py)构造 SDK 客户端时使用。应用的 `ModelRequest` 只包含模型输入、工具定义和生成配置，没有认证字段；适配器组装消息时也没有把配置中的凭据追加到输入。
+[配置加载](../../../projects/llm-terminal-assistant/src/llm_terminal_assistant/config.py)从环境配置获取 API Key。[共享客户端协议](../../../projects/llm-shared/src/llm_shared/client.py)保存该值，供 [OpenAI Responses API 兼容适配器](../../../projects/llm-shared/src/llm_shared/adapter/openai_client.py)构造 SDK 客户端时使用。应用的 `ModelRequest` 只包含模型输入、工具定义和生成配置，没有认证字段；适配器组装消息时也没有把配置中的凭据追加到输入。
 
 本次代码核对和 SDK 构造参数测试支持上述路径分离。测试使用虚构凭据并替换 SDK 客户端，没有进行真实认证。它们不能证明用户自行粘贴的秘密会被自动识别，也不能替代覆盖所有错误与日志路径的凭据标记测试。
 

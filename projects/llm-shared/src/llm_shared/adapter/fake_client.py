@@ -1,6 +1,7 @@
 from collections import deque
 from collections.abc import AsyncGenerator
 
+from llm_shared.client import ModelClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.model import (
     InputTokensDetails,
@@ -17,8 +18,6 @@ from llm_shared.stream.events import (
     TextDeltaEvent,
     UsageEvent,
 )
-
-from llm_terminal_assistant.client import ModelClient
 
 
 class FakeClient(ModelClient):

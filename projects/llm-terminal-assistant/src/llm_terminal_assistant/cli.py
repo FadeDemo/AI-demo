@@ -7,6 +7,7 @@ from dataclasses import replace
 from threading import Event
 from time import monotonic
 
+from llm_shared.client import ModelClient
 from llm_shared.message import Message
 from llm_shared.model import (
     ModelInputItem,
@@ -28,7 +29,6 @@ from llm_terminal_assistant.budgeter import (
     BudgetRejectionReason,
 )
 from llm_terminal_assistant.budgeter_factory import create_budgeter
-from llm_terminal_assistant.client import ModelClient
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import (
     ModelConfig,

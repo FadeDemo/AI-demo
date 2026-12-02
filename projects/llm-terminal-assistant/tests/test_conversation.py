@@ -6,6 +6,7 @@ from dataclasses import replace
 from threading import Event
 from unittest.mock import Mock
 
+from llm_shared.adapter.fake_client import FakeClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -21,7 +22,6 @@ from llm_shared.model import (
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
 
-from llm_terminal_assistant.adapter.fake_client import FakeClient
 from llm_terminal_assistant.adapter.fake_model import FakeModelRequestEncoder
 from llm_terminal_assistant.budgeter import (
     Budgeter,

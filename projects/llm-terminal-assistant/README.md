@@ -4,7 +4,7 @@
 
 ## 当前能力
 
-- 使用共享包的 `Message`、`ModelRequest`、`ModelResponse` 和终端助手的 `ModelClient`，业务对话逻辑不依赖 SDK 原始响应对象。
+- 使用共享包的 `Message`、`ModelRequest`、`ModelResponse` 和 `ModelClient`，业务对话逻辑不依赖 SDK 原始响应对象。
 - 通过 `client_factory` 按配置选择 `FakeClient` 或 `OpenAIClient`；`FakeClient` 不导入 OpenAI SDK、不调用远程生成服务，也不产生模型费用，预算计数所需资源由 `MODEL` 独立决定。
 - 支持持续进行终端对话，按发生顺序保存并回放完整轮次，包括用户消息、中间助手正文、工具请求、对应工具结果和最终助手回答。
 - 在支持 bracketed paste 的终端中，可以直接粘贴多行文本；粘贴中的换行和空行保留在同一条消息内，按 Enter 后整段发送。
@@ -43,14 +43,11 @@ schemas/
 src/llm_terminal_assistant/
 ├── adapter/
 │   ├── deepseek_prompt_encoder.py
-│   ├── fake_client.py
 │   ├── fake_model.py
-│   ├── huggingface_tokenizer.py
-│   └── openai_client.py
+│   └── huggingface_tokenizer.py
 ├── budgeter.py
 ├── budgeter_factory.py
 ├── cli.py
-├── client.py
 ├── client_factory.py
 ├── config.py
 ├── conversation.py
@@ -89,8 +86,7 @@ tests/
 - `schemas/study-card.schema.json`：学习卡片的 JSON Schema Draft 2020-12 数据契约。
 - `budgeter.py`、`budgeter_factory.py`：预算公式、稳定拒绝原因，以及模型对应的请求编码器和计数器装配。
 - `cli.py`：终端输入、多轮发送流程、安全元数据日志和结果展示。
-- `client.py`：`ModelClient` 协议。
-- `client_factory.py`：根据 provider 延迟导入并创建适配器。
+- `client_factory.py`：根据 provider 延迟导入并创建适配器；`ModelClient` 协议来自共享包 `llm-shared`。
 - `config.py`：加载项目根目录 `.env` 和进程环境变量。
 - `conversation.py`：完整问答轮次、候选请求组装、工具结果回传和历史裁剪策略。
 - `draft_store.py` 保存内存草稿、按幂等键复用已完成结果，并拒绝同键不同正文的请求。
@@ -104,7 +100,7 @@ tests/
 - `token_counter.py`：Token 计数器协议。
 - `token_count_cli.py`：读取四类固定样本并输出字符数、Token 数和计数环境元数据。
 - `tools/`：工具注册、注册表、参数校验与执行，以及循环限制和执行预算。
-- `adapter/`：fake、OpenAI、DeepSeek 请求编码和 Hugging Face tokenizer 的具体适配实现。
+- `adapter/`：fake 模型计数、DeepSeek 请求编码和 Hugging Face tokenizer 的具体适配实现；`FakeClient` 和 `OpenAIClient` 来自共享包 `llm-shared`。
 - `tests/`：完全离线的预算边界、生成调用拦截、工具执行与连续回传、fake-model、OpenAI 请求映射、学习卡片 Schema 和验证流水线测试。
 
 ## 安装
@@ -397,7 +393,7 @@ PROVIDER=faked MODEL=fake-model STREAM_OUTPUT_ENABLED=true \
 
 ### SDK 内置重试
 
-`load_model_config()` 将应用环境变量 `SDK_MAX_RETRIES` 读取到共享的 `ModelClientConfig`，它保存在 `ModelConfig.client` 中。`adapter/openai_client.py` 创建同步 OpenAI Python SDK 客户端时，将该值传给 SDK 的 `max_retries`。未设置环境变量时，该字段为 `None`，客户端不覆盖 SDK 默认值。终端对话、采样实验和 Prompt 实验均通过客户端工厂读取这份配置。所有 SDK 重试设置均从配置对象取得，`OpenAIClient` 的构造方法只接收 `config`。
+`load_model_config()` 将应用环境变量 `SDK_MAX_RETRIES` 读取到共享的 `ModelClientConfig`，它保存在 `ModelConfig.client` 中。共享包的 `OpenAIClient` 创建同步 OpenAI Python SDK 客户端时，将该值传给 SDK 的 `max_retries`。未设置环境变量时，该字段为 `None`，客户端不覆盖 SDK 默认值。终端对话、采样实验和 Prompt 实验均通过客户端工厂读取这份配置。所有 SDK 重试设置均从配置对象取得，`OpenAIClient` 的构造方法只接收 `config`。
 
 流式调用创建 `AsyncOpenAI` 客户端时仍固定设置 `max_retries=0`，环境变量不能打开流式 SDK 内部重试。流式请求的尝试次数、退避等待和停止由应用的 `RequestRetryConfig` 控制，避免 SDK 内置重试产生额外的未计数尝试。同步 SDK 重试与应用重试分开配置，非流式调用仍未接入应用级网络重试循环。
 

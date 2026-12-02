@@ -1,6 +1,7 @@
 from dataclasses import replace
 from typing import cast
 
+from llm_shared.client import ModelClient
 from llm_shared.message import Message
 from llm_shared.model import (
     ModelOutputFormat,
@@ -9,7 +10,6 @@ from llm_shared.model import (
     ModelResponseEndReason,
 )
 
-from llm_terminal_assistant.client import ModelClient
 from llm_terminal_assistant.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,

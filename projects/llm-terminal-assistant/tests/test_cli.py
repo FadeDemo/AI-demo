@@ -10,6 +10,8 @@ from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
+from llm_shared.adapter.fake_client import FakeClient
+from llm_shared.adapter.openai_client import OpenAIClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -28,12 +30,10 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import DummyInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from llm_terminal_assistant.adapter.fake_client import FakeClient
 from llm_terminal_assistant.adapter.fake_model import (
     CodePointTokenCounter,
     FakeModelRequestEncoder,
 )
-from llm_terminal_assistant.adapter.openai_client import OpenAIClient
 from llm_terminal_assistant.budgeter import (
     Budgeter,
     BudgetRejectedError,
@@ -1438,7 +1438,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             request_loops.append(asyncio.get_running_loop())
             client.requests.append(request)
             yield TextDeltaEvent("你好")
-            logging.getLogger("llm_terminal_assistant.adapter.openai_client").warning(
+            logging.getLogger("llm_shared.adapter.openai_client").warning(
                 "example event"
             )
             yield TextDeltaEvent("继续")

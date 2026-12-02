@@ -3,6 +3,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from llm_shared.adapter.openai_client import OpenAIClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -16,7 +17,6 @@ from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
 
-from llm_terminal_assistant.adapter.openai_client import OpenAIClient
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import ModelConfig, RequestTimeoutConfig
 from llm_terminal_assistant.model import (
@@ -290,6 +290,7 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                             client=replace(config.client, sdk_max_retries=retries),
                         )
                     )
+                    self.assertIsInstance(client, OpenAIClient)
                     for streaming in (stream_first, not stream_first):
                         if streaming:
                             events = [

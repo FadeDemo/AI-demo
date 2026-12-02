@@ -3,6 +3,7 @@ import unittest
 from functools import partial
 from unittest.mock import patch
 
+from llm_shared.adapter.fake_client import FakeClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -16,7 +17,6 @@ from llm_shared.model import (
 )
 from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 
-from llm_terminal_assistant.adapter.fake_client import FakeClient
 from llm_terminal_assistant.config import RequestTimeoutConfig
 from llm_terminal_assistant.stream.consumer import consume_stream
 
