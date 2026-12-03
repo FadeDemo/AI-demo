@@ -9,17 +9,17 @@ from llm_shared.model import (
     ModelResponse,
     ModelResponseEndReason,
 )
-
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,
 )
+from llm_shared.structured_output.schema_validator import (
+    load_schema_from_file,
+)
+
 from llm_terminal_assistant.structured_output.pipeline import (
     SCHEMA_FILE_PATH,
     build_study_card,
-)
-from llm_terminal_assistant.structured_output.schema_validator import (
-    load_schema_from_file,
 )
 from llm_terminal_assistant.structured_output.study_card import StudyCard
 

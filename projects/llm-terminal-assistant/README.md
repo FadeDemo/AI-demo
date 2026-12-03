@@ -61,10 +61,8 @@ src/llm_terminal_assistant/
 │   └── consumer.py
 ├── structured_output/
 │   ├── business_rules.py
-│   ├── errors.py
 │   ├── parser.py
 │   ├── pipeline.py
-│   ├── schema_validator.py
 │   └── study_card.py
 ├── token_count_cli.py
 ├── tools/
@@ -96,7 +94,7 @@ tests/
 - `request_retry.py`：重试资格判断、退避时长计算，以及受取消和总期限约束的等待。
 - `sampling_experiment.py`：用固定输入重复执行彼此独立的单变量请求，并逐条保存实验记录。
 - `stream/`：流式响应的增量消费与流关闭；事件协议和计时类型来自共享包 `llm-shared`。
-- `structured_output/`：学习卡片的四步验证流水线、稳定错误类别、安全日志和项目类型。
+- `structured_output/`：学习卡片的验证流水线、安全日志和项目类型；通用 Schema 读取、校验和错误类型来自共享包 `llm-shared`。
 - `token_counter.py`：Token 计数器协议。
 - `token_count_cli.py`：读取四类固定样本并输出字符数、Token 数和计数环境元数据。
 - `tools/`：工具注册、注册表、参数校验与执行，以及循环限制和执行预算。

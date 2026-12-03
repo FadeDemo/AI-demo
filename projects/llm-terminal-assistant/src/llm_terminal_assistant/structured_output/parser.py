@@ -12,7 +12,7 @@
 import json
 from typing import Any
 
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,
 )

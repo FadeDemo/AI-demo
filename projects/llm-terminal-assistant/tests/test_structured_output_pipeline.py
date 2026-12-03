@@ -2,10 +2,11 @@ import json
 import logging
 import unittest
 
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,
 )
+
 from llm_terminal_assistant.structured_output.pipeline import build_study_card
 from llm_terminal_assistant.structured_output.study_card import StudyCard
 

@@ -11,11 +11,11 @@ from llm_shared.model import (
     ModelUsage,
     OutputTokensDetails,
 )
-
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,
 )
+
 from llm_terminal_assistant.structured_output.generator import (
     REPAIR_INSTRUCTION,
     generate_study_card,

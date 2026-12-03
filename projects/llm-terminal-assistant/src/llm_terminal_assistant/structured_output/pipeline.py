@@ -12,17 +12,18 @@
 import logging
 from pathlib import Path
 
-from llm_terminal_assistant.structured_output.business_rules import (
-    validate_business_rules,
-)
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     StructuredOutputError,
 )
-from llm_terminal_assistant.structured_output.parser import parse_json
-from llm_terminal_assistant.structured_output.schema_validator import (
+from llm_shared.structured_output.schema_validator import (
     load_schema_from_file,
     validate_schema,
 )
+
+from llm_terminal_assistant.structured_output.business_rules import (
+    validate_business_rules,
+)
+from llm_terminal_assistant.structured_output.parser import parse_json
 from llm_terminal_assistant.structured_output.study_card import StudyCard
 
 SCHEMA_FILE_PATH = (

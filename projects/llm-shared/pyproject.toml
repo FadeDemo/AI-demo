@@ -7,7 +7,7 @@ authors = [
   { name = "paigeman", email = "53284808+paigeman@users.noreply.github.com" },
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = ["jsonschema>=4.25,<5"]
 
 [project.optional-dependencies]
 openai = ["httpx>=0.28.1", "openai>=2.53.0"]

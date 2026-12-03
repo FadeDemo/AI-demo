@@ -6,7 +6,7 @@
 - 失败：抛出业务规则错误，携带来源 ID 字段的路径信息。
 """
 
-from llm_terminal_assistant.structured_output.errors import (
+from llm_shared.structured_output.errors import (
     ErrorCategory,
     StructuredOutputError,
 )

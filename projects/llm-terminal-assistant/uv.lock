@@ -295,6 +295,9 @@ wheels = [
 name = "llm-shared"
 version = "0.1.0"
 source = { editable = "../llm-shared" }
+dependencies = [
+    { name = "jsonschema" },
+]
 
 [package.optional-dependencies]
 openai = [
@@ -305,6 +308,7 @@ openai = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.28.1" },
+    { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=2.53.0" },
 ]
 provides-extras = ["openai"]
