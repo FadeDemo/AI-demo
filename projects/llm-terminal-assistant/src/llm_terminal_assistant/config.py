@@ -6,11 +6,11 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from llm_shared.config import ModelClientConfig
+from llm_shared.model import ModelProfile
 
 from llm_terminal_assistant.model import (
     CURRENT_PROFILE_BY_API_MODEL_ID,
     MODEL_PROFILES,
-    ModelProfile,
 )
 from llm_terminal_assistant.tools.loop import ToolLoopLimits
 

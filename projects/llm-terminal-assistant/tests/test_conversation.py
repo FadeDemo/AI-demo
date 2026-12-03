@@ -12,6 +12,7 @@ from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
     ModelInputItem,
+    ModelLimits,
     ModelOutputFormat,
     ModelRequest,
     ModelResponse,
@@ -34,7 +35,6 @@ from llm_terminal_assistant.conversation import (
     build_tool_followup_request,
     trim_history,
 )
-from llm_terminal_assistant.model import ModelLimits
 from llm_terminal_assistant.request_control import (
     RequestStoppedError,
     RequestStopReason,

@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 
+from llm_shared.model import ModelProfile
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
-from llm_terminal_assistant.model import ModelProfile
 from llm_terminal_assistant.token_counter import TokenCounter
 
 

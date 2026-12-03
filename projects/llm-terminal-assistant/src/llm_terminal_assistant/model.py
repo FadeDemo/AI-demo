@@ -1,49 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import StrEnum
-
-
-@dataclass(frozen=True)
-class TemperatureConfig:
-    default_temperature: float
-    min_temperature: float
-    max_temperature: float
-
-
-@dataclass(frozen=True)
-class TopPConfig:
-    default_top_p: float
-    min_top_p: float
-    max_top_p: float
-
-
-class PromptFormat(StrEnum):
-    FAKE = "fake"
-    DEEPSEEK_V4 = "deepseek-v4"
-    DEEPSEEK_V41 = "deepseek-v4.1"
-    DEEPSEEK_V41_1017 = "deepseek-v4.1-1017"
-
-
-@dataclass(frozen=True)
-class ModelProfile:
-    profile_id: str
-    repository: str
-    revision: str
-    prompt_format: PromptFormat
-    limit: ModelLimits
-    default_reasoning_effort: str
-    temperature_config: TemperatureConfig
-    top_p_config: TopPConfig
-    allowed_reasoning_efforts: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ModelLimits:
-    context_window_tokens: int
-    max_output_tokens: int | None = None
-    max_input_tokens: int | None = None
-
+from llm_shared.model import (
+    ModelLimits,
+    ModelProfile,
+    PromptFormat,
+    TemperatureConfig,
+    TopPConfig,
+)
 
 FAKE_MODEL_ID = "fake-model"
 FAKE_MODEL_LIMITS = ModelLimits(

@@ -16,6 +16,7 @@ from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
+    ModelLimits,
     ModelRequest,
     ModelResponse,
     ModelResponseEndReason,
@@ -52,7 +53,7 @@ from llm_terminal_assistant.config import (
     RequestTimeoutConfig,
 )
 from llm_terminal_assistant.conversation import ConversationTurn
-from llm_terminal_assistant.model import FAKE_MODEL_PROFILE, ModelLimits
+from llm_terminal_assistant.model import FAKE_MODEL_PROFILE
 from llm_terminal_assistant.request_control import (
     RequestStoppedError,
     RequestStopReason,

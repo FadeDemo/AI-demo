@@ -13,6 +13,7 @@ from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
     InputTokensDetails,
+    ModelLimits,
     ModelResponseEndReason,
     ModelResponseError,
     ModelResponseIncompleteDetails,
@@ -33,7 +34,7 @@ from llm_terminal_assistant.config import (
     RequestRetryConfig,
     RequestTimeoutConfig,
 )
-from llm_terminal_assistant.model import FAKE_MODEL_PROFILE, ModelLimits
+from llm_terminal_assistant.model import FAKE_MODEL_PROFILE
 
 
 def failed_event(reason, retry_after=None):
