@@ -13,17 +13,17 @@ from llm_shared.model import (
     ModelResponseError,
     ModelResponseIncompleteDetails,
 )
+from llm_shared.model_profiles import (
+    DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V41_FLASH,
+    DEEPSEEK_V41_FLASH_1017,
+)
 from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
 
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import ModelConfig, RequestTimeoutConfig
-from llm_terminal_assistant.model import (
-    DEEPSEEK_V4_FLASH,
-    DEEPSEEK_V41_FLASH,
-    DEEPSEEK_V41_FLASH_1017,
-)
 from llm_terminal_assistant.stream.consumer import consume_stream
 
 

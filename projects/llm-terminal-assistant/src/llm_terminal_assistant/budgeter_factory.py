@@ -1,7 +1,8 @@
+from llm_shared.budgeter import Budgeter
+
 from llm_terminal_assistant.adapter.deepseek_prompt_encoder import (
     create_deepseek_request_encoder,
 )
-from llm_terminal_assistant.budgeter import Budgeter
 from llm_terminal_assistant.config import ModelConfig
 from llm_terminal_assistant.model import (
     FAKE_MODEL_ID,

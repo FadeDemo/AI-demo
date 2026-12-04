@@ -11,9 +11,9 @@ from llm_shared.model import (
     ModelUsage,
     OutputTokensDetails,
 )
+from llm_shared.model_profiles import DEEPSEEK_V41_FLASH
 
 from llm_terminal_assistant.config import ModelConfig
-from llm_terminal_assistant.model import DEEPSEEK_V41_FLASH
 from llm_terminal_assistant.sampling_experiment import (
     ExperimentInput,
     run_experiment,

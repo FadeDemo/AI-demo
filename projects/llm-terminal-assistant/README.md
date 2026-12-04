@@ -45,7 +45,6 @@ src/llm_terminal_assistant/
 │   ├── deepseek_prompt_encoder.py
 │   ├── fake_model.py
 │   └── huggingface_tokenizer.py
-├── budgeter.py
 ├── budgeter_factory.py
 ├── cli.py
 ├── client_factory.py
@@ -65,8 +64,7 @@ src/llm_terminal_assistant/
 │   ├── pipeline.py
 │   └── study_card.py
 ├── token_count_cli.py
-├── tools/
-└── token_counter.py
+└── tools/
 tests/
 ├── test_budgeter.py
 ├── test_budgeter_factory.py
@@ -82,20 +80,19 @@ tests/
 ```
 
 - `schemas/study-card.schema.json`：学习卡片的 JSON Schema Draft 2020-12 数据契约。
-- `budgeter.py`、`budgeter_factory.py`：预算公式、稳定拒绝原因，以及模型对应的请求编码器和计数器装配。
+- `budgeter_factory.py`：根据模型装配预算器、请求编码器和计数器；预算公式、拒绝原因及编码、计数接口来自共享包 `llm-shared`。
 - `cli.py`：终端输入、多轮发送流程、安全元数据日志和结果展示。
 - `client_factory.py`：根据 provider 延迟导入并创建适配器；`ModelClient` 协议来自共享包 `llm-shared`。
 - `config.py`：加载项目根目录 `.env` 和进程环境变量。
 - `conversation.py`：完整问答轮次、候选请求组装、工具结果回传和历史裁剪策略。
 - `draft_store.py` 保存内存草稿、按幂等键复用已完成结果，并拒绝同键不同正文的请求。
-- `model.py`：模型档案、限制和生成参数配置；消息、模型请求与响应、用量、工具定义和工具调用类型来自共享包 `llm-shared`。
+- `model.py`：Fake 档案和模型标识到档案的查找映射；模型档案类型、DeepSeek 档案、消息、模型请求与响应、用量、工具定义和工具调用类型来自共享包 `llm-shared`。
 - `prompt_experiment.py`：组合零样本或少样本 Prompt 与固定评测集，执行独立请求并保存待人工评判的实验记录。
 - `request_control.py`：模型调用和工具流程共用的取消信号、总期限检查及停止原因。
 - `request_retry.py`：重试资格判断、退避时长计算，以及受取消和总期限约束的等待。
 - `sampling_experiment.py`：用固定输入重复执行彼此独立的单变量请求，并逐条保存实验记录。
 - `stream/`：流式响应的增量消费与流关闭；事件协议和计时类型来自共享包 `llm-shared`。
 - `structured_output/`：学习卡片的验证流水线、安全日志和项目类型；通用 Schema 读取、校验和错误类型来自共享包 `llm-shared`。
-- `token_counter.py`：Token 计数器协议。
 - `token_count_cli.py`：读取四类固定样本并输出字符数、Token 数和计数环境元数据。
 - `tools/`：工具注册、注册表、参数校验与执行，以及循环限制和执行预算。
 - `adapter/`：fake 模型计数、DeepSeek 请求编码和 Hugging Face tokenizer 的具体适配实现；`FakeClient` 和 `OpenAIClient` 来自共享包 `llm-shared`。

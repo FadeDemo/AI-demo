@@ -7,6 +7,11 @@ from dataclasses import replace
 from threading import Event
 from time import monotonic
 
+from llm_shared.budgeter import (
+    Budgeter,
+    BudgetRejectedError,
+    BudgetRejectionReason,
+)
 from llm_shared.client import ModelClient
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -23,11 +28,6 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
 
-from llm_terminal_assistant.budgeter import (
-    Budgeter,
-    BudgetRejectedError,
-    BudgetRejectionReason,
-)
 from llm_terminal_assistant.budgeter_factory import create_budgeter
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import (

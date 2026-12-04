@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from llm_shared.adapter.fake_client import FakeClient
+from llm_shared.budgeter import Budgeter
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -27,7 +28,6 @@ from llm_terminal_assistant.adapter.fake_model import (
     CodePointTokenCounter,
     FakeModelRequestEncoder,
 )
-from llm_terminal_assistant.budgeter import Budgeter
 from llm_terminal_assistant.cli import send_stream_conversation_turn, talk
 from llm_terminal_assistant.config import (
     ModelConfig,

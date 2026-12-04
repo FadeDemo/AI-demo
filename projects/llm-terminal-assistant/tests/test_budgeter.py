@@ -1,22 +1,22 @@
 import unittest
 
+from llm_shared.budgeter import (
+    Budgeter,
+    BudgetRejectedError,
+    BudgetRejectionReason,
+)
 from llm_shared.message import Message
 from llm_shared.model import ModelLimits, ModelRequest
+from llm_shared.model_profiles import (
+    DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V41_FLASH,
+    DEEPSEEK_V41_FLASH_1017,
+)
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
 
 from llm_terminal_assistant.adapter.deepseek_prompt_encoder import (
     create_deepseek_request_encoder,
-)
-from llm_terminal_assistant.budgeter import (
-    Budgeter,
-    BudgetRejectedError,
-    BudgetRejectionReason,
-)
-from llm_terminal_assistant.model import (
-    DEEPSEEK_V4_FLASH,
-    DEEPSEEK_V41_FLASH,
-    DEEPSEEK_V41_FLASH_1017,
 )
 
 

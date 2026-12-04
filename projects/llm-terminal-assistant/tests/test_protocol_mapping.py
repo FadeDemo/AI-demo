@@ -1,13 +1,14 @@
 import unittest
 from copy import deepcopy
 
-from llm_shared.adapter.protocol_mapping import to_openai_responses_input_item
+from llm_shared.adapter.protocol_mapping import (
+    to_deepseek_messages,
+    to_openai_responses_input_item,
+)
 from llm_shared.message import Message
 from llm_shared.model import ModelRequest
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
-
-from llm_terminal_assistant.adapter.protocol_mapping import to_deepseek_messages
 
 
 class SharedToolProtocolMappingTests(unittest.TestCase):

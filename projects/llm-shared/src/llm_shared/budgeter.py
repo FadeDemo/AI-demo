@@ -2,9 +2,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from llm_shared.model import ModelLimits, ModelRequest
-
-from llm_terminal_assistant.request_encoder import RequestEncoder
-from llm_terminal_assistant.token_counter import TokenCounter
+from llm_shared.request_encoder import RequestEncoder
+from llm_shared.token_counter import TokenCounter
 
 
 class BudgetRejectionReason(StrEnum):

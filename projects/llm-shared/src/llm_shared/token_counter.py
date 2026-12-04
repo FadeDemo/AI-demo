@@ -6,6 +6,4 @@ class TokenCounter(Protocol):
         self,
         text: str,
         add_special_tokens: bool = False,
-    ) -> int:
-        """Count the number of tokens in the given text."""
-        ...
+    ) -> int: ...

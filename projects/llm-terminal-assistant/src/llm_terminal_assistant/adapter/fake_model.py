@@ -5,9 +5,8 @@ from llm_shared.adapter.protocol_mapping import (
     to_openai_responses_input_item,
 )
 from llm_shared.model import ModelRequest
-
-from llm_terminal_assistant.request_encoder import RequestEncoder
-from llm_terminal_assistant.token_counter import TokenCounter
+from llm_shared.request_encoder import RequestEncoder
+from llm_shared.token_counter import TokenCounter
 
 
 class FakeModelRequestEncoder(RequestEncoder):

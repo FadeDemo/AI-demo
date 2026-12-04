@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from llm_shared.config import ModelClientConfig
+from llm_shared.model_profiles import DEEPSEEK_V41_FLASH_1017
 
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import (
@@ -11,7 +12,7 @@ from llm_terminal_assistant.config import (
     RequestTimeoutConfig,
     load_model_config,
 )
-from llm_terminal_assistant.model import DEEPSEEK_V41_FLASH_1017, FAKE_MODEL_ID
+from llm_terminal_assistant.model import FAKE_MODEL_ID
 from llm_terminal_assistant.tools.loop import ToolLoopLimits
 
 

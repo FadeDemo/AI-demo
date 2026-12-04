@@ -12,6 +12,11 @@ from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
 from llm_shared.adapter.fake_client import FakeClient
 from llm_shared.adapter.openai_client import OpenAIClient
+from llm_shared.budgeter import (
+    Budgeter,
+    BudgetRejectedError,
+    BudgetRejectionReason,
+)
 from llm_shared.config import ModelClientConfig
 from llm_shared.message import Message
 from llm_shared.model import (
@@ -34,11 +39,6 @@ from prompt_toolkit.output import DummyOutput
 from llm_terminal_assistant.adapter.fake_model import (
     CodePointTokenCounter,
     FakeModelRequestEncoder,
-)
-from llm_terminal_assistant.budgeter import (
-    Budgeter,
-    BudgetRejectedError,
-    BudgetRejectionReason,
 )
 from llm_terminal_assistant.cli import (
     main,
