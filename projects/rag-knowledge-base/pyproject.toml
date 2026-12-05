@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
   "jsonschema>=4.25,<5",
-  "llm-shared",
+  "llm-shared[token-counting]",
   "numpy>=2.5.4",
   "sentence-transformers>=6.2.0",
 ]

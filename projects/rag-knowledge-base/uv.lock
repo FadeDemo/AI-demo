@@ -421,14 +421,18 @@ openai = [
     { name = "httpx" },
     { name = "openai" },
 ]
+token-counting = [
+    { name = "transformers" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.28.1" },
     { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=2.53.0" },
+    { name = "transformers", marker = "extra == 'token-counting'", specifier = ">=4.46.3,<6" },
 ]
-provides-extras = ["openai"]
+provides-extras = ["openai", "token-counting"]
 
 [[package]]
 name = "markdown-it-py"
@@ -977,7 +981,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
-    { name = "llm-shared" },
+    { name = "llm-shared", extra = ["token-counting"] },
     { name = "numpy" },
     { name = "sentence-transformers" },
 ]
@@ -990,8 +994,8 @@ openai = [
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.25,<5" },
-    { name = "llm-shared", editable = "../llm-shared" },
     { name = "llm-shared", extras = ["openai"], marker = "extra == 'openai'", editable = "../llm-shared" },
+    { name = "llm-shared", extras = ["token-counting"], editable = "../llm-shared" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "sentence-transformers", specifier = ">=6.2.0" },
 ]

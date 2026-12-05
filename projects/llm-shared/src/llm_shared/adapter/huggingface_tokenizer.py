@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 
+from transformers import AutoTokenizer, PreTrainedTokenizerBase
+
 from llm_shared.model import ModelProfile
 from llm_shared.token_counter import TokenCounter
-from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
 
 def load_huggingface_tokenizer(model_profile: ModelProfile) -> PreTrainedTokenizerBase:

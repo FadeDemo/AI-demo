@@ -42,9 +42,7 @@ schemas/
 └── study-card.schema.json
 src/llm_terminal_assistant/
 ├── adapter/
-│   ├── deepseek_prompt_encoder.py
-│   ├── fake_model.py
-│   └── huggingface_tokenizer.py
+│   └── fake_model.py
 ├── budgeter_factory.py
 ├── cli.py
 ├── client_factory.py
@@ -95,7 +93,7 @@ tests/
 - `structured_output/`：学习卡片的验证流水线、安全日志和项目类型；通用 Schema 读取、校验和错误类型来自共享包 `llm-shared`。
 - `token_count_cli.py`：读取四类固定样本并输出字符数、Token 数和计数环境元数据。
 - `tools/`：工具注册、注册表、参数校验与执行，以及循环限制和执行预算。
-- `adapter/`：fake 模型计数、DeepSeek 请求编码和 Hugging Face tokenizer 的具体适配实现；`FakeClient` 和 `OpenAIClient` 来自共享包 `llm-shared`。
+- `adapter/`：fake 模型计数的适配实现；DeepSeek 请求编码器、Hugging Face tokenizer 适配器、`FakeClient` 和 `OpenAIClient` 来自共享包 `llm-shared`。
 - `tests/`：完全离线的预算边界、生成调用拦截、工具执行与连续回传、fake-model、OpenAI 请求映射、学习卡片 Schema 和验证流水线测试。
 
 ## 安装
@@ -164,7 +162,7 @@ MODEL=<model-id>
 
 ### 当前 DeepSeek 模型档案
 
-`MODEL=deepseek-flash` 是发送给 DeepSeek Responses API 的模型 ID；项目将其解析为 `DEEPSEEK_V41_FLASH_1017`，档案 ID 为 `deepseek-v4.1-flash-1017`。本地 tokenizer 来自 [DeepSeek-V4.1-Flash-1017 官方仓库](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)，固定 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；预算编码使用同一 revision 的官方编码器，通过 `PromptFormat.DEEPSEEK_V41_1017` 独立分派，来源与哈希见[编码器来源记录](src/llm_terminal_assistant/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。本地固定版本用于明确计数依据，不能锁定浮动 API 模型 ID 背后的服务端版本。
+`MODEL=deepseek-flash` 是发送给 DeepSeek Responses API 的模型 ID；项目将其解析为 `DEEPSEEK_V41_FLASH_1017`，档案 ID 为 `deepseek-v4.1-flash-1017`。本地 tokenizer 来自 [DeepSeek-V4.1-Flash-1017 官方仓库](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)，固定 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；预算编码使用同一 revision 的官方编码器，通过 `PromptFormat.DEEPSEEK_V41_1017` 独立分派，来源与哈希见[编码器来源记录](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。本地固定版本用于明确计数依据，不能锁定浮动 API 模型 ID 背后的服务端版本。
 
 旧 V4 和 V4.1 档案及其编码器仍保留，分别描述原有版本；当前模型映射不再指向它们。DeepSeek Responses API 的 `reasoning.effort` 可通过 `REASONING_EFFORT` 配置，新档案允许 `minimal/low/medium/high/xhigh/max/ultra`，`none` 由客户端单独放行以关闭思考。预算编码将 `ultra` 按 `max` 编码，发送给 API 的值仍为 `ultra`。历史兼容依据与参数边界见[项目 Agent 规则](AGENTS.md#deepseek-模型档案与推理强度的兼容边界)。
 

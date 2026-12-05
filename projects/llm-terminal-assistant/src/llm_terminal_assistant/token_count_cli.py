@@ -1,10 +1,11 @@
 from importlib.metadata import version
 from pathlib import Path
 
-from llm_terminal_assistant.adapter.huggingface_tokenizer import (
+from llm_shared.adapter.huggingface_tokenizer import (
     HuggingFaceTokenCounter,
     load_huggingface_tokenizer,
 )
+
 from llm_terminal_assistant.config import load_model_config
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]

@@ -1,8 +1,8 @@
-from llm_shared.budgeter import Budgeter
-
-from llm_terminal_assistant.adapter.deepseek_prompt_encoder import (
+from llm_shared.adapter.deepseek_prompt_encoder import (
     create_deepseek_request_encoder,
 )
+from llm_shared.budgeter import Budgeter
+
 from llm_terminal_assistant.config import ModelConfig
 from llm_terminal_assistant.model import (
     FAKE_MODEL_ID,
@@ -31,7 +31,7 @@ def create_budgeter(config: ModelConfig) -> Budgeter:
     if model_profile is None:
         raise ValueError(f"Model profile for {config.client.model} not found.")
 
-    from llm_terminal_assistant.adapter.huggingface_tokenizer import (
+    from llm_shared.adapter.huggingface_tokenizer import (
         HuggingFaceTokenCounter,
         load_huggingface_tokenizer,
     )

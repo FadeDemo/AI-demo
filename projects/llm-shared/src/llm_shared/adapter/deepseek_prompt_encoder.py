@@ -90,15 +90,15 @@ def create_deepseek_request_encoder(
 ) -> DeepSeekRequestEncoder:
     match model_profile.prompt_format:
         case PromptFormat.DEEPSEEK_V4:
-            from llm_terminal_assistant._vendor.deepseek_ai.deepseek_v4 import (
+            from llm_shared._vendor.deepseek_ai.deepseek_v4 import (
                 encode_messages,
             )
         case PromptFormat.DEEPSEEK_V41:
-            from llm_terminal_assistant._vendor.deepseek_ai.deepseek_v41 import (
+            from llm_shared._vendor.deepseek_ai.deepseek_v41 import (
                 encode_messages,
             )
         case PromptFormat.DEEPSEEK_V41_1017:
-            from llm_terminal_assistant._vendor.deepseek_ai.deepseek_v41_1017 import (
+            from llm_shared._vendor.deepseek_ai.deepseek_v41_1017 import (
                 encode_messages,
             )
         case _:

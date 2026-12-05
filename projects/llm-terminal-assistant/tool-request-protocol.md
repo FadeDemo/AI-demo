@@ -11,7 +11,7 @@ OpenAI Responses API 的输入映射和 DeepSeek 本地编码器的消息映射�
 - `to_openai_responses_input_item` 转换单个输入项，目标是 OpenAI Responses API 的输入格式。普通消息保留 `role`、`content`；工具调用转换为该 API 的 `function_call`；工具结果转换为该 API 的 `function_call_output`，两者通过 `call_id` 对应。
 - Fake 客户端的预算编码复用上述输入映射，并编码工具定义。这是项目选择的 Fake 编码格式。
 - `to_deepseek_messages` 转换整个请求的输入列表，目标是项目内置的 DeepSeek 官方消息编码器接受的格式。归并工具调用需要相邻项信息，因此不采用独立的单项转换。
-- `deepseek_prompt_encoder.py` 负责选择 DeepSeek 编码器及推理设置，将转换后的消息交给官方编码实现生成文本；不在映射函数中手写模型特殊标记。
+- 共享包中的 `llm_shared.adapter.deepseek_prompt_encoder` 负责选择 DeepSeek 编码器及推理设置，将转换后的消息交给官方编码实现生成文本；不在映射函数中手写模型特殊标记。
 
 ## DeepSeek 工具定义
 
@@ -104,7 +104,7 @@ DeepSeek 托管 Responses API 明确支持 `function_call_output`，但没有明
 
 ## 官方依据
 
-- [DeepSeek V4.1-Flash-1017 官方编码说明（当前档案固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/README.md)：当前预算编码使用的消息格式与工具编码；本地副本的 revision、哈希及许可证见[来源记录](src/llm_terminal_assistant/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。
+- [DeepSeek V4.1-Flash-1017 官方编码说明（当前档案固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/README.md)：当前预算编码使用的消息格式与工具编码；本地副本的 revision、哈希及许可证见[来源记录](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。
 
 - [DeepSeek V4 官方编码说明（项目固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731/blob/7872f01b1d1fe23eabc4c98b48bffcef5a386062/encoding/README.md)：消息级工具定义、assistant 工具调用与工具结果的编码规则。
 - [DeepSeek V4.1 官方编码说明（项目固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/dba1be0a40aa45a94ad051997016db3960a90277/encoding/README.md)：对应版本的消息格式和工具编码。

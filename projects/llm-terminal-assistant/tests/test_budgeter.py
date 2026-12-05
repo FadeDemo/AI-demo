@@ -1,5 +1,8 @@
 import unittest
 
+from llm_shared.adapter.deepseek_prompt_encoder import (
+    create_deepseek_request_encoder,
+)
 from llm_shared.budgeter import (
     Budgeter,
     BudgetRejectedError,
@@ -14,10 +17,6 @@ from llm_shared.model_profiles import (
 )
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
-
-from llm_terminal_assistant.adapter.deepseek_prompt_encoder import (
-    create_deepseek_request_encoder,
-)
 
 
 class FixedTokenCounter:
@@ -104,20 +103,27 @@ class BudgeterTests(unittest.TestCase):
         self.assertIn("QUESTION_SENTINEL", counter.received_texts[0])
         self.assertEqual(requests[0].reasoning_effort, "ultra")
 
-    def test_v41_profiles_keep_separate_encoder_versions(self):
-        from llm_terminal_assistant._vendor.deepseek_ai.deepseek_v41 import (
+    def test_deepseek_profiles_use_separate_shared_encoder_versions(self):
+        from llm_shared._vendor.deepseek_ai.deepseek_v4 import (
+            encode_messages as v4_encode,
+        )
+        from llm_shared._vendor.deepseek_ai.deepseek_v41 import (
             encode_messages as old_encode,
         )
-        from llm_terminal_assistant._vendor.deepseek_ai.deepseek_v41_1017 import (
+        from llm_shared._vendor.deepseek_ai.deepseek_v41_1017 import (
             encode_messages as new_encode,
         )
 
-        old_encoder = create_deepseek_request_encoder(DEEPSEEK_V41_FLASH)
-        new_encoder = create_deepseek_request_encoder(DEEPSEEK_V41_FLASH_1017)
+        for profile, expected_encoder in (
+            (DEEPSEEK_V4_FLASH, v4_encode),
+            (DEEPSEEK_V41_FLASH, old_encode),
+            (DEEPSEEK_V41_FLASH_1017, new_encode),
+        ):
+            with self.subTest(profile=profile.profile_id):
+                encoder = create_deepseek_request_encoder(profile)
+                self.assertIs(encoder.deepseek_message_encoder, expected_encoder)
 
-        self.assertIs(old_encoder.deepseek_message_encoder, old_encode)
-        self.assertIs(new_encoder.deepseek_message_encoder, new_encode)
-        self.assertIsNot(old_encode, new_encode)
+        self.assertEqual(len({v4_encode, old_encode, new_encode}), 3)
 
     def test_empty_input_is_rejected_before_encoding_or_counting(self):
         for tools in ([], [ToolDefinition("clock", "Read clock", {"type": "object"})]):

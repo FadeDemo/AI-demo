@@ -23,7 +23,7 @@ token-count = "llm_terminal_assistant.token_count_cli:main"
 
 [project.optional-dependencies]
 openai = ["llm-shared[openai]"]
-token-counting = ["transformers>=4.46.3,<5"]
+token-counting = ["llm-shared[token-counting]", "transformers>=4.46.3,<5"]
 
 [build-system]
 requires = ["uv_build>=0.9.22,<0.10.0"]

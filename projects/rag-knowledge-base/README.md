@@ -58,7 +58,7 @@ uv sync --locked
 uv run rag-knowledge-base data/docs
 ```
 
-`llm-shared` 通过本地可编辑依赖安装。需要使用共享包的 OpenAI 客户端时，在项目目录执行 `uv sync --locked --extra openai`，运行相关程序时使用 `uv run --extra openai`。
+`llm-shared` 通过本地可编辑依赖安装，并启用 `token-counting` 可选依赖来声明 Token 计数所需的 Transformers。需要使用共享包的 OpenAI 客户端时，在项目目录执行 `uv sync --locked --extra openai`，运行相关程序时使用 `uv run --extra openai`。
 
 运行后应显示 `载入 50 个文档`，随后逐行列出编号。`data/docs` 是必填的语料根目录参数，相对路径以运行命令时所在的目录为起点。
 
