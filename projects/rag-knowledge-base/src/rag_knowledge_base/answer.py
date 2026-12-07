@@ -1,0 +1,68 @@
+from pathlib import Path
+from typing import Literal
+
+from llm_shared.client import ModelClient
+from llm_shared.model import ModelResponse, ModelResponseEndReason
+from llm_shared.structured_output.errors import ErrorCategory, StructuredOutputError
+from llm_shared.structured_output.parser import parse_json
+from llm_shared.structured_output.schema_validator import (
+    load_schema_from_file,
+    validate_schema,
+)
+
+from rag_knowledge_base.answer_request import build_answer_request
+from rag_knowledge_base.chunking import Chunk
+
+
+def generate_candidate_answer(
+    question: str,
+    evidence_map: dict[str, Chunk],
+    reserved_output_tokens: int,
+    client: ModelClient,
+) -> ModelResponse | None:
+    if not evidence_map:
+        return None
+    answer_request = build_answer_request(
+        question, evidence_map, reserved_output_tokens
+    )
+    return client.send(answer_request)
+
+
+def classify_candidate_response(
+    response: ModelResponse,
+) -> Literal["ready_to_parse", "generation_validation_failed", "model_call_failed"]:
+    if response.reason == ModelResponseEndReason.COMPLETED_NORMALLY:
+        return "ready_to_parse"
+    elif response.reason == ModelResponseEndReason.REQUEST_INCOMPLETE:
+        return "generation_validation_failed"
+    else:
+        return "model_call_failed"
+
+
+def parse_candidate_answer(text: str) -> dict[str, object]:
+    data = parse_json(text)
+    schema = load_schema_from_file(
+        Path(__file__).resolve().parents[0] / "schemas" / "answer.schema.json"
+    )
+    validate_schema(schema, data)
+    return data
+
+
+def validate_answer_rules(
+    data: dict[str, object],
+    allowed_evidence_ids: set[str],
+) -> None:
+    if data["status"] == "answered" and not data["statements"]:
+        raise StructuredOutputError(
+            ErrorCategory.BUSINESS_RULE_VALIDATION_ERROR, "statements"
+        )
+    if data["status"] == "insufficient_evidence" and data["statements"]:
+        raise StructuredOutputError(
+            ErrorCategory.BUSINESS_RULE_VALIDATION_ERROR, "statements"
+        )
+    for index, statement in enumerate(data["statements"]):
+        if set(statement["evidence_ids"]) - allowed_evidence_ids:
+            raise StructuredOutputError(
+                ErrorCategory.BUSINESS_RULE_VALIDATION_ERROR,
+                f"statements.{index}.evidence_ids",
+            )
