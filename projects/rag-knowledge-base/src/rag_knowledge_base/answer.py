@@ -11,11 +11,13 @@ from llm_shared.structured_output.schema_validator import (
     load_schema_from_file,
     validate_schema,
 )
+from sentence_transformers import SentenceTransformer
 
 from rag_knowledge_base.answer_request import build_answer_request
 from rag_knowledge_base.chunking import Chunk
 from rag_knowledge_base.evidence import select_evidence
 from rag_knowledge_base.keyword_retrieval import search_chunk_keywords
+from rag_knowledge_base.vector_retrieval import search_chunk_vectors
 
 
 def generate_candidate_answer(
@@ -113,9 +115,22 @@ def answer_from_evidence(
     reserved_output_tokens: int,
     client: ModelClient,
 ) -> AnswerResult:
-    model_response = generate_candidate_answer(
-        question, evidence_map, reserved_output_tokens, client
-    )
+    from llm_shared.adapter.openai_client import OpenAIClient
+
+    timeout_errors: tuple[type[Exception], ...] = ()
+    if isinstance(client, OpenAIClient):
+        from openai import APITimeoutError
+
+        timeout_errors = (APITimeoutError,)
+    try:
+        model_response = generate_candidate_answer(
+            question, evidence_map, reserved_output_tokens, client
+        )
+    except timeout_errors:
+        return AnswerResult(
+            status="model_call_failed",
+            statements=[],
+        )
     if model_response is None:
         return AnswerResult(
             status="insufficient_evidence",
@@ -151,6 +166,26 @@ def answer_with_keywords(
     client: ModelClient,
 ) -> AnswerResult:
     evidences = search_chunk_keywords(chunks, question, k)
+    evidence_map = select_evidence(
+        question, [chunk for chunk, _ in evidences], reserved_output_tokens, budgeter
+    )
+    return answer_from_evidence(question, evidence_map, reserved_output_tokens, client)
+
+
+def answer_with_vectors(
+    question: str,
+    chunks: list[Chunk],
+    k: int,
+    reserved_output_tokens: int,
+    budgeter: Budgeter,
+    client: ModelClient,
+    *,
+    embedding_model: SentenceTransformer,
+    chunk_embeddings: dict[str, list[float]],
+) -> AnswerResult:
+    evidences = search_chunk_vectors(
+        embedding_model, chunks, chunk_embeddings, question, k
+    )
     evidence_map = select_evidence(
         question, [chunk for chunk, _ in evidences], reserved_output_tokens, budgeter
     )
