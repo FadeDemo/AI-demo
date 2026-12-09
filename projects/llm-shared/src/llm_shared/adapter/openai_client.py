@@ -3,9 +3,6 @@ import math
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
-from httpx import ReadTimeout, Timeout
-from openai import APIConnectionError, APIStatusError
-
 from llm_shared.adapter.protocol_mapping import to_openai_responses_input_item
 from llm_shared.client import ModelClient
 from llm_shared.config import ModelClientConfig
@@ -44,6 +41,7 @@ class OpenAIClient(ModelClient):
             "base_url": self.base_url,
         }
         if config.connect_timeout_seconds is not None:
+            from httpx import Timeout
             from openai import DEFAULT_TIMEOUT
 
             timeout = Timeout(DEFAULT_TIMEOUT)
@@ -183,8 +181,8 @@ class OpenAIClient(ModelClient):
             self.stream_client = AsyncOpenAI(
                 **(self.constructor_kwargs | {"max_retries": 0})
             )
-        from httpx import ConnectTimeout
-        from openai import APITimeoutError
+        from httpx import ConnectTimeout, ReadTimeout
+        from openai import APIConnectionError, APIStatusError, APITimeoutError
 
         request_options = self._build_request_options(request)
         request_options["stream"] = True
