@@ -5,10 +5,12 @@ description = "RAG 检索基础课程的实践项目"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+  "fastapi>=0.166.0",
   "jsonschema>=4.25,<5",
   "llm-shared[token-counting]",
   "numpy>=2.5.4",
   "sentence-transformers>=6.2.0",
+  "uvicorn>=0.56.0",
 ]
 
 [project.optional-dependencies]
