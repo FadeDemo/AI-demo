@@ -9,6 +9,7 @@ dependencies = [
   "jsonschema>=4.25,<5",
   "llm-shared[token-counting]",
   "numpy>=2.5.4",
+  "python-dotenv",
   "sentence-transformers>=6.2.0",
   "uvicorn>=0.56.0",
 ]
