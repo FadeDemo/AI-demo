@@ -1,0 +1,94 @@
+import os
+import unittest
+from io import StringIO
+from unittest.mock import patch
+
+from dotenv import load_dotenv
+from llm_shared.config import ModelClientConfig
+from llm_shared.model_profiles import resolve_model_profile
+
+from rag_knowledge_base.answer_request import build_answer_request
+from rag_knowledge_base.server import create_budgeter, load_client_config
+
+REQUIRED_ENV = {
+    "API_KEY": "test-key",
+    "BASE_URL": "https://example.invalid",
+    "MODEL": "test-model",
+}
+
+
+class LoadClientConfigTests(unittest.TestCase):
+    def load_config(
+        self, environment: dict[str, str], dotenv_text: str = ""
+    ) -> ModelClientConfig:
+        def load_test_dotenv(*, override: bool = False) -> bool:
+            return load_dotenv(stream=StringIO(dotenv_text), override=override)
+
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("rag_knowledge_base.server.load_dotenv", load_test_dotenv),
+        ):
+            return load_client_config()
+
+    def test_maps_required_values_and_leaves_optional_settings_unset(self) -> None:
+        config = self.load_config(REQUIRED_ENV)
+
+        self.assertEqual(
+            config,
+            ModelClientConfig("test-key", "https://example.invalid", "test-model"),
+        )
+
+    def test_dotenv_supplies_timeout_and_preserves_zero_retries_from_env(self) -> None:
+        config = self.load_config(
+            {**REQUIRED_ENV, "SDK_MAX_RETRIES": "0"},
+            "CONNECT_SECONDS=0.25\nSDK_MAX_RETRIES=3\n",
+        )
+
+        self.assertEqual(config.connect_timeout_seconds, 0.25)
+        self.assertEqual(config.sdk_max_retries, 0)
+
+    def test_rejects_missing_or_blank_required_values(self) -> None:
+        for name in REQUIRED_ENV:
+            for value in (None, "", " \t\n"):
+                with self.subTest(name=name, value=value):
+                    environment = REQUIRED_ENV.copy()
+                    if value is None:
+                        del environment[name]
+                    else:
+                        environment[name] = value
+                    with self.assertRaisesRegex(ValueError, name):
+                        self.load_config(environment)
+
+    def test_rejects_invalid_optional_values(self) -> None:
+        for name, value in (("CONNECT_SECONDS", "invalid"), ("SDK_MAX_RETRIES", "-1")):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, name):
+                    self.load_config({**REQUIRED_ENV, name: value})
+
+
+class CreateBudgeterTests(unittest.TestCase):
+    def test_checks_answer_request_with_selected_profile_and_rag_margin(self) -> None:
+        profile = resolve_model_profile("deepseek-flash")
+        with patch(
+            "llm_shared.adapter.huggingface_tokenizer.load_huggingface_tokenizer"
+        ) as load:
+            load.return_value.encode.return_value = [10, 20, 30]
+            budgeter = create_budgeter("deepseek-flash")
+
+        result = budgeter.check(build_answer_request("认证失败还要重试吗？", {}, 4096))
+
+        load.assert_called_once_with(profile)
+        self.assertEqual(result.estimated_input_tokens, 3)
+        self.assertEqual(result.safety_margin_tokens, 1_024)
+        self.assertEqual(
+            result.remaining_tokens,
+            profile.limit.context_window_tokens - 3 - 4096 - 1_024,
+        )
+
+    def test_unknown_model_is_rejected_before_loading_tokenizer(self) -> None:
+        with patch(
+            "llm_shared.adapter.huggingface_tokenizer.load_huggingface_tokenizer"
+        ) as load:
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                create_budgeter("unknown")
+            load.assert_not_called()
