@@ -11,7 +11,7 @@ OpenAI Responses API 的输入映射和 DeepSeek 本地编码器的消息映射�
 - `to_openai_responses_input_item` 转换单个输入项，目标是 OpenAI Responses API 的输入格式。普通消息保留 `role`、`content`；工具调用转换为该 API 的 `function_call`；工具结果转换为该 API 的 `function_call_output`，两者通过 `call_id` 对应。
 - Fake 客户端的预算编码复用上述输入映射，并编码工具定义。这是项目选择的 Fake 编码格式。
 - `to_deepseek_messages` 转换整个请求的输入列表，目标是项目内置的 DeepSeek 官方消息编码器接受的格式。归并工具调用需要相邻项信息，因此不采用独立的单项转换。
-- 共享包中的 `llm_shared.adapter.deepseek_prompt_encoder` 负责选择 DeepSeek 编码器及推理设置，将转换后的消息交给官方编码实现生成文本；不在映射函数中手写模型特殊标记。
+- 共享包中的 `llm_shared.request_encoder_factory` 根据模型档案的 `prompt_format` 选择请求编码器。对于支持的 DeepSeek 格式，`llm_shared.adapter.deepseek_prompt_encoder` 负责解析推理设置，将转换后的消息交给对应版本的官方编码实现生成文本。映射函数不手写模型特殊标记。
 
 ## DeepSeek 工具定义
 

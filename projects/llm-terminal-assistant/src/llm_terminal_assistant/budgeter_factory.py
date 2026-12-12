@@ -1,7 +1,5 @@
-from llm_shared.adapter.deepseek_prompt_encoder import (
-    create_deepseek_request_encoder,
-)
 from llm_shared.budgeter import Budgeter
+from llm_shared.budgeter_factory import create_budgeter_for_profile
 
 from llm_terminal_assistant.config import ModelConfig
 from llm_terminal_assistant.model import (
@@ -31,18 +29,7 @@ def create_budgeter(config: ModelConfig) -> Budgeter:
     if model_profile is None:
         raise ValueError(f"Model profile for {config.client.model} not found.")
 
-    from llm_shared.adapter.huggingface_tokenizer import (
-        HuggingFaceTokenCounter,
-        load_huggingface_tokenizer,
-    )
-
-    token_counter = HuggingFaceTokenCounter(
-        tokenizer=load_huggingface_tokenizer(model_profile)
-    )
-    request_encoder = create_deepseek_request_encoder(model_profile)
-    return Budgeter(
-        token_counter=token_counter,
-        request_encoder=request_encoder,
-        model_limits=model_profile.limit,
+    return create_budgeter_for_profile(
+        model_profile,
         safety_margin_tokens=config.safety_margin_tokens,
     )

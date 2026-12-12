@@ -6,12 +6,11 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from llm_shared.config import ModelClientConfig
+from llm_shared.env import read_float_env, read_nonnegative_int_env
 from llm_shared.model import ModelProfile
+from llm_shared.model_profiles import resolve_model_profile
 
-from llm_terminal_assistant.model import (
-    CURRENT_PROFILE_BY_API_MODEL_ID,
-    MODEL_PROFILES,
-)
+from llm_terminal_assistant.model import FAKE_MODEL_ID, FAKE_MODEL_PROFILE
 from llm_terminal_assistant.tools.loop import ToolLoopLimits
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -92,29 +91,6 @@ def read_positive_int_env(name: str, default: int | None = None) -> int | None:
     return value
 
 
-def read_nonnegative_int_env(name: str) -> int | None:
-    raw_value = os.getenv(name)
-    if raw_value is None:
-        return None
-    try:
-        value = int(raw_value)
-    except ValueError as error:
-        raise ValueError(f"{name} must be an integer, got {raw_value}.") from error
-    if value < 0:
-        raise ValueError(f"{name} must be nonnegative, got {value}.")
-    return value
-
-
-def read_float_env(name: str, default: float) -> float:
-    raw_value = os.getenv(name)
-    if raw_value is None:
-        return default
-    try:
-        return float(raw_value)
-    except ValueError as error:
-        raise ValueError(f"{name} must be a float, got {raw_value}.") from error
-
-
 def load_model_config() -> ModelConfig:
     load_dotenv(ENV_FILE, override=False)
     api_key = os.getenv("API_KEY")
@@ -122,12 +98,12 @@ def load_model_config() -> ModelConfig:
     model = os.getenv("MODEL")
     provider = os.getenv("PROVIDER")
     reasoning_effort = os.getenv("REASONING_EFFORT")
-    profile_id = CURRENT_PROFILE_BY_API_MODEL_ID.get(model)
-    if not profile_id:
+    if model is None:
         raise ValueError(f"Profile ID for model {model} not found.")
-    model_profile = MODEL_PROFILES.get(profile_id)
-    if not model_profile:
-        raise ValueError(f"Model profile for {model} not found.")
+    if model == FAKE_MODEL_ID:
+        model_profile = FAKE_MODEL_PROFILE
+    else:
+        model_profile = resolve_model_profile(model)
     temperature = os.getenv("TEMPERATURE")
     top_p = os.getenv("TOP_P")
     stream_output_enabled = os.getenv("STREAM_OUTPUT_ENABLED", "false")

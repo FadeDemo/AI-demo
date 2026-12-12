@@ -7,11 +7,6 @@ from llm_shared.model import (
     TemperatureConfig,
     TopPConfig,
 )
-from llm_shared.model_profiles import (
-    DEEPSEEK_V4_FLASH,
-    DEEPSEEK_V41_FLASH,
-    DEEPSEEK_V41_FLASH_1017,
-)
 
 FAKE_MODEL_ID = "fake-model"
 FAKE_MODEL_LIMITS = ModelLimits(
@@ -38,16 +33,3 @@ FAKE_MODEL_PROFILE = ModelProfile(
     ),
     prompt_format=PromptFormat.FAKE,
 )
-
-
-MODEL_PROFILES = {
-    DEEPSEEK_V4_FLASH.profile_id: DEEPSEEK_V4_FLASH,
-    DEEPSEEK_V41_FLASH.profile_id: DEEPSEEK_V41_FLASH,
-    DEEPSEEK_V41_FLASH_1017.profile_id: DEEPSEEK_V41_FLASH_1017,
-    FAKE_MODEL_PROFILE.profile_id: FAKE_MODEL_PROFILE,
-}
-
-CURRENT_PROFILE_BY_API_MODEL_ID = {
-    "deepseek-flash": DEEPSEEK_V41_FLASH_1017.profile_id,
-    "fake-model": FAKE_MODEL_PROFILE.profile_id,
-}

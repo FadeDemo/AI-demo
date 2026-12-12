@@ -84,3 +84,23 @@ DEEPSEEK_V41_FLASH_1017 = ModelProfile(
     ),
     prompt_format=PromptFormat.DEEPSEEK_V41_1017,
 )
+
+MODEL_PROFILES = {
+    DEEPSEEK_V4_FLASH.profile_id: DEEPSEEK_V4_FLASH,
+    DEEPSEEK_V41_FLASH.profile_id: DEEPSEEK_V41_FLASH,
+    DEEPSEEK_V41_FLASH_1017.profile_id: DEEPSEEK_V41_FLASH_1017,
+}
+
+CURRENT_PROFILE_BY_API_MODEL_ID = {
+    "deepseek-flash": DEEPSEEK_V41_FLASH_1017.profile_id,
+}
+
+
+def resolve_model_profile(api_model_id: str) -> ModelProfile:
+    profile_id = CURRENT_PROFILE_BY_API_MODEL_ID.get(api_model_id)
+    if not profile_id:
+        raise ValueError(f"Profile ID for model {api_model_id} not found.")
+    model_profile = MODEL_PROFILES.get(profile_id)
+    if model_profile is None:
+        raise ValueError(f"Model profile for {api_model_id} not found.")
+    return model_profile

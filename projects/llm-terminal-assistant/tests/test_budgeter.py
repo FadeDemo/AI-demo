@@ -1,8 +1,6 @@
 import unittest
 
-from llm_shared.adapter.deepseek_prompt_encoder import (
-    create_deepseek_request_encoder,
-)
+from llm_shared.adapter.deepseek_prompt_encoder import DeepSeekRequestEncoder
 from llm_shared.budgeter import (
     Budgeter,
     BudgetRejectedError,
@@ -15,6 +13,7 @@ from llm_shared.model_profiles import (
     DEEPSEEK_V41_FLASH,
     DEEPSEEK_V41_FLASH_1017,
 )
+from llm_shared.request_encoder_factory import create_request_encoder
 from llm_shared.tools.definition import ToolDefinition
 from llm_shared.tools.protocol import ToolCallRequest, ToolCallResult
 
@@ -80,7 +79,7 @@ class BudgeterTests(unittest.TestCase):
         counter = FixedTokenCounter(10)
         budgeter = Budgeter(
             token_counter=counter,
-            request_encoder=create_deepseek_request_encoder(DEEPSEEK_V41_FLASH_1017),
+            request_encoder=create_request_encoder(DEEPSEEK_V41_FLASH_1017),
             model_limits=DEEPSEEK_V41_FLASH_1017.limit,
             safety_margin_tokens=0,
         )
@@ -120,7 +119,8 @@ class BudgeterTests(unittest.TestCase):
             (DEEPSEEK_V41_FLASH_1017, new_encode),
         ):
             with self.subTest(profile=profile.profile_id):
-                encoder = create_deepseek_request_encoder(profile)
+                encoder = create_request_encoder(profile)
+                self.assertIsInstance(encoder, DeepSeekRequestEncoder)
                 self.assertIs(encoder.deepseek_message_encoder, expected_encoder)
 
         self.assertEqual(len({v4_encode, old_encode, new_encode}), 3)
@@ -188,7 +188,7 @@ class BudgeterTests(unittest.TestCase):
                 counter = FixedTokenCounter(10)
                 budgeter = Budgeter(
                     token_counter=counter,
-                    request_encoder=create_deepseek_request_encoder(profile),
+                    request_encoder=create_request_encoder(profile),
                     model_limits=ModelLimits(context_window_tokens=100),
                     safety_margin_tokens=0,
                 )
@@ -345,7 +345,7 @@ class BudgeterTests(unittest.TestCase):
                 counter = FixedTokenCounter(estimated_input_tokens)
                 budgeter = Budgeter(
                     token_counter=counter,
-                    request_encoder=create_deepseek_request_encoder(profile),
+                    request_encoder=create_request_encoder(profile),
                     model_limits=ModelLimits(context_window_tokens=100),
                     safety_margin_tokens=0,
                 )

@@ -76,6 +76,7 @@ class BudgeterFactoryTests(unittest.TestCase):
 
         load.assert_called_once_with(DEEPSEEK_V41_FLASH_1017)
         self.assertEqual(result.estimated_input_tokens, 3)
+        self.assertEqual(result.safety_margin_tokens, config.safety_margin_tokens)
         tokenizer.encode.assert_called_once()
         self.assertIn("TOKENIZER_SENTINEL", tokenizer.encode.call_args.args[0])
         self.assertEqual(

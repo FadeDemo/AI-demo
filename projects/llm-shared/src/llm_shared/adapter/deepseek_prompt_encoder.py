@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from llm_shared.adapter.protocol_mapping import to_deepseek_messages
-from llm_shared.model import ModelProfile, ModelRequest, PromptFormat
+from llm_shared.model import ModelRequest
 from llm_shared.request_encoder import RequestEncoder
 
 _REASONING_EFFORT_MAPPING = {
@@ -83,29 +83,3 @@ class DeepSeekRequestEncoder(RequestEncoder):
             default_reasoning_effort=self.default_reasoning_effort,
             deepseek_message_encoder=self.deepseek_message_encoder,
         )
-
-
-def create_deepseek_request_encoder(
-    model_profile: ModelProfile,
-) -> DeepSeekRequestEncoder:
-    match model_profile.prompt_format:
-        case PromptFormat.DEEPSEEK_V4:
-            from llm_shared._vendor.deepseek_ai.deepseek_v4 import (
-                encode_messages,
-            )
-        case PromptFormat.DEEPSEEK_V41:
-            from llm_shared._vendor.deepseek_ai.deepseek_v41 import (
-                encode_messages,
-            )
-        case PromptFormat.DEEPSEEK_V41_1017:
-            from llm_shared._vendor.deepseek_ai.deepseek_v41_1017 import (
-                encode_messages,
-            )
-        case _:
-            raise ValueError(
-                f"Unsupported prompt format for DeepSeek encoding: {model_profile.prompt_format}"
-            )
-    return DeepSeekRequestEncoder(
-        default_reasoning_effort=model_profile.default_reasoning_effort,
-        deepseek_message_encoder=encode_messages,
-    )
