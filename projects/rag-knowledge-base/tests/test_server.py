@@ -8,7 +8,13 @@ from llm_shared.config import ModelClientConfig
 from llm_shared.model_profiles import resolve_model_profile
 
 from rag_knowledge_base.answer_request import build_answer_request
-from rag_knowledge_base.server import create_budgeter, load_client_config
+from rag_knowledge_base.api import create_app
+from rag_knowledge_base.ingest import CollectionStore
+from rag_knowledge_base.server import (
+    create_budgeter,
+    create_server_app,
+    load_client_config,
+)
 
 REQUIRED_ENV = {
     "API_KEY": "test-key",
@@ -92,3 +98,38 @@ class CreateBudgeterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unknown"):
                 create_budgeter("unknown")
             load.assert_not_called()
+
+
+class CreateServerAppTests(unittest.TestCase):
+    def test_builds_knowledge_base_routes_with_configured_models(self) -> None:
+        config = ModelClientConfig("test-key", "https://example.invalid", "test-model")
+        with (
+            patch(
+                "rag_knowledge_base.server.load_client_config", return_value=config
+            ) as load_config,
+            patch("rag_knowledge_base.server.load_embedding_model") as load_embedding,
+            patch("llm_shared.adapter.openai_client.OpenAIClient") as client,
+            patch("rag_knowledge_base.server.create_budgeter") as build_budgeter,
+            patch(
+                "rag_knowledge_base.server.create_app", wraps=create_app
+            ) as build_app,
+        ):
+            app = create_server_app()
+
+        load_config.assert_called_once_with()
+        load_embedding.assert_called_once_with()
+        client.assert_called_once_with(config)
+        build_budgeter.assert_called_once_with(config.model)
+        build_app.assert_called_once_with(
+            CollectionStore(),
+            load_embedding.return_value,
+            chunk_size=128,
+            overlap=0,
+            client=client.return_value,
+            budgeter=build_budgeter.return_value,
+            reserved_output_tokens=4096,
+        )
+        paths = app.openapi()["paths"]
+        self.assertEqual(set(paths), {"/ingest", "/retrieve", "/answer"})
+        for operations in paths.values():
+            self.assertIn("post", operations)

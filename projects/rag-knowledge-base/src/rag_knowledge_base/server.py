@@ -1,11 +1,16 @@
 import os
 
 from dotenv import load_dotenv
+from fastapi import FastAPI
 from llm_shared.budgeter import Budgeter
 from llm_shared.budgeter_factory import create_budgeter_for_profile
 from llm_shared.config import ModelClientConfig
 from llm_shared.env import read_float_env, read_nonnegative_int_env
 from llm_shared.model_profiles import resolve_model_profile
+
+from rag_knowledge_base.api import create_app
+from rag_knowledge_base.embedding import load_embedding_model
+from rag_knowledge_base.ingest import CollectionStore
 
 
 def load_client_config() -> ModelClientConfig:
@@ -33,3 +38,25 @@ def load_client_config() -> ModelClientConfig:
 def create_budgeter(model: str) -> Budgeter:
     model_profile = resolve_model_profile(model)
     return create_budgeter_for_profile(model_profile, safety_margin_tokens=1_024)
+
+
+def create_server_app() -> FastAPI:
+    client_config = load_client_config()
+    store = CollectionStore()
+    embedding_model = load_embedding_model()
+    chunk_size = 128
+    overlap = 0
+    from llm_shared.adapter.openai_client import OpenAIClient
+
+    client = OpenAIClient(client_config)
+    budgeter = create_budgeter(client_config.model)
+    reserved_output_tokens = 4096
+    return create_app(
+        store,
+        embedding_model,
+        chunk_size=chunk_size,
+        overlap=overlap,
+        client=client,
+        budgeter=budgeter,
+        reserved_output_tokens=reserved_output_tokens,
+    )
