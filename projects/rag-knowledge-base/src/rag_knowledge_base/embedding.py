@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from sentence_transformers import SentenceTransformer
 
 from rag_knowledge_base.chunking import Chunk
@@ -55,3 +57,14 @@ def encode_chunks(
     model: SentenceTransformer, chunks: list[Chunk]
 ) -> dict[str, list[float]]:
     return {chunk.chunk_id: encode_chunk(model, chunk) for chunk in chunks}
+
+
+def load_embedding_model() -> SentenceTransformer:
+    model = SentenceTransformer(
+        "intfloat/multilingual-e5-small",
+        revision="fd1525a9fd15316a2d503bf26ab031a61d056e98",
+        cache_folder=Path(__file__).resolve().parents[4] / ".cache" / "huggingface",
+        device="cpu",
+        token=False,
+    )
+    return model

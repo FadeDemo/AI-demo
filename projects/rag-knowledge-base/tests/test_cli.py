@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
 import numpy as np
-from rag_knowledge_base import cli, evaluation, vector_retrieval
+from rag_knowledge_base import cli, embedding, evaluation, vector_retrieval
 from rag_knowledge_base.cli import main
 
 CHUNK_SOURCE_PATTERN = r"来源是 ([^，\n]+)，匹配得分：[^，\n]+，区间是 "
@@ -431,8 +431,8 @@ class CliTests(unittest.TestCase):
                 )
                 embeddings_by_input[f"passage: 日志\n{log_body[:100]}"] = log_vector
                 embeddings_by_input[f"passage: 日志\n{log_body[80:]}"] = log_vector
-                with patch(
-                    "sentence_transformers.SentenceTransformer", return_value=model
+                with patch.object(
+                    embedding, "SentenceTransformer", return_value=model
                 ) as constructor:
                     returncode, stdout, stderr = self.run_main(
                         "--query", "请求超时", "--method", "vector", "--k", str(k)
@@ -460,17 +460,12 @@ class CliTests(unittest.TestCase):
                     len(expected[:k]),
                 )
 
-                constructor.assert_called_once()
-                self.assertEqual(
-                    constructor.call_args.args, ("intfloat/multilingual-e5-small",)
-                )
-                self.assertEqual(
-                    constructor.call_args.kwargs["revision"],
-                    "fd1525a9fd15316a2d503bf26ab031a61d056e98",
-                )
-                self.assertEqual(
-                    Path(constructor.call_args.kwargs["cache_folder"]).resolve(),
-                    expected_cache,
+                constructor.assert_called_once_with(
+                    "intfloat/multilingual-e5-small",
+                    revision="fd1525a9fd15316a2d503bf26ab031a61d056e98",
+                    cache_folder=expected_cache,
+                    device="cpu",
+                    token=False,
                 )
                 self.assertEqual(model.encode.call_count, len(embeddings_by_input))
                 model.encode.assert_has_calls(
@@ -511,8 +506,8 @@ class CliTests(unittest.TestCase):
             arguments.extend(("--query", query))
 
         with (
-            patch(
-                "sentence_transformers.SentenceTransformer", return_value=model
+            patch.object(
+                embedding, "SentenceTransformer", return_value=model
             ) as constructor,
             patch.object(cli, "prepare_chunks", wraps=cli.prepare_chunks) as prepare,
         ):
@@ -580,8 +575,8 @@ class CliTests(unittest.TestCase):
         for query in queries:
             arguments.extend(("--query", query))
 
-        with patch(
-            "sentence_transformers.SentenceTransformer", return_value=model
+        with patch.object(
+            embedding, "SentenceTransformer", return_value=model
         ) as constructor:
             returncode, stdout, stderr = self.run_main(*arguments)
 
@@ -623,9 +618,7 @@ class CliTests(unittest.TestCase):
         for query in ("", " \t\n"):
             with self.subTest(query=query):
                 model, _ = self.make_vector_model(fixtures)
-                with patch(
-                    "sentence_transformers.SentenceTransformer", return_value=model
-                ):
+                with patch.object(embedding, "SentenceTransformer", return_value=model):
                     returncode, stdout, stderr = self.run_main(
                         "--query", query, "--method", "vector"
                     )
@@ -644,7 +637,7 @@ class CliTests(unittest.TestCase):
 
     def test_vector_search_empty_corpus_reports_no_matches(self) -> None:
         model, _ = self.make_vector_model({})
-        with patch("sentence_transformers.SentenceTransformer", return_value=model):
+        with patch.object(embedding, "SentenceTransformer", return_value=model):
             returncode, stdout, stderr = self.run_main(
                 "--query", "请求超时", "--method", "vector"
             )
@@ -667,8 +660,8 @@ class CliTests(unittest.TestCase):
             for k, message in cases:
                 with self.subTest(query=query, k=k):
                     model, _ = self.make_vector_model(fixtures)
-                    with patch(
-                        "sentence_transformers.SentenceTransformer", return_value=model
+                    with patch.object(
+                        embedding, "SentenceTransformer", return_value=model
                     ):
                         returncode, stdout, stderr = self.run_main(
                             "--query", query, "--method", "vector", "--k", k
@@ -694,7 +687,7 @@ class CliTests(unittest.TestCase):
         model.max_seq_length = 3
         model.tokenizer.return_value = {"input_ids": [101, 5, 6, 102]}
 
-        with patch("sentence_transformers.SentenceTransformer", return_value=model):
+        with patch.object(embedding, "SentenceTransformer", return_value=model):
             returncode, stdout, stderr = self.run_main(
                 "--query", "请求超时", "--method", "vector"
             )
@@ -724,9 +717,7 @@ class CliTests(unittest.TestCase):
                 model, embeddings_by_input = self.make_vector_model(fixtures)
                 embeddings_by_input[chunk_input] = np.asarray(values)
                 with (
-                    patch(
-                        "sentence_transformers.SentenceTransformer", return_value=model
-                    ),
+                    patch.object(embedding, "SentenceTransformer", return_value=model),
                     patch.object(
                         vector_retrieval, "cosine_similarity_unchecked"
                     ) as scorer,
@@ -766,9 +757,7 @@ class CliTests(unittest.TestCase):
                 model, embeddings_by_input = self.make_vector_model(fixtures)
                 embeddings_by_input["query: 请求超时"] = np.asarray(values)
                 with (
-                    patch(
-                        "sentence_transformers.SentenceTransformer", return_value=model
-                    ),
+                    patch.object(embedding, "SentenceTransformer", return_value=model),
                     patch.object(
                         vector_retrieval, "cosine_similarity_unchecked"
                     ) as scorer,
@@ -790,7 +779,7 @@ class CliTests(unittest.TestCase):
 
     def test_keyword_search_uses_its_selected_method(self) -> None:
         self.write_course_corpus()
-        with patch("sentence_transformers.SentenceTransformer") as constructor:
+        with patch.object(embedding, "SentenceTransformer") as constructor:
             returncode, stdout, stderr = self.run_main(
                 "--query", "请求超时", "--method", "keyword"
             )
@@ -812,7 +801,7 @@ class CliTests(unittest.TestCase):
                 arguments = ["--evaluate", str(queries_path)]
                 if k != 5:
                     arguments.extend(("--method", "keyword", "--k", str(k)))
-                with patch("sentence_transformers.SentenceTransformer") as constructor:
+                with patch.object(embedding, "SentenceTransformer") as constructor:
                     returncode, stdout, stderr = self.run_main(*arguments)
 
                 self.assertEqual(returncode, 0, stderr)
@@ -845,8 +834,8 @@ class CliTests(unittest.TestCase):
                 model, embeddings_by_input = self.make_vector_model(fixtures)
                 embeddings_by_input["query: 预算"] = np.asarray([-1.0, 0.0])
                 embeddings_by_input["query: 火山"] = np.asarray([0.0, 1.0])
-                with patch(
-                    "sentence_transformers.SentenceTransformer", return_value=model
+                with patch.object(
+                    embedding, "SentenceTransformer", return_value=model
                 ) as constructor:
                     returncode, stdout, stderr = self.run_main(
                         "--evaluate",
@@ -932,9 +921,7 @@ class CliTests(unittest.TestCase):
                         evaluation, "load_evaluation_queries", tracked.load_queries
                     ),
                     patch.object(evaluation, batch_name, tracked.batch),
-                    patch(
-                        "sentence_transformers.SentenceTransformer", tracked.constructor
-                    ),
+                    patch.object(embedding, "SentenceTransformer", tracked.constructor),
                 ):
                     returncode, stdout, stderr = self.run_main(
                         "--evaluate", str(queries_path), "--method", method
@@ -1049,8 +1036,8 @@ class CliTests(unittest.TestCase):
                     np.asarray([1.0, 0.0]) for _ in fixtures
                 ] + [RuntimeError(message)]
                 with (
-                    patch(
-                        "sentence_transformers.SentenceTransformer", return_value=model
+                    patch.object(
+                        embedding, "SentenceTransformer", return_value=model
                     ) as constructor,
                     patch.object(
                         evaluation, "search_keywords", side_effect=RuntimeError(message)

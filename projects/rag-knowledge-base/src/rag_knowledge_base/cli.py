@@ -61,20 +61,13 @@ def main() -> None:
                         print(f"查询 {query}")
                     print_chunk_results(results)
             elif args.method == "vector":
-                from sentence_transformers import SentenceTransformer
-
-                from rag_knowledge_base.embedding import encode_chunks
+                from rag_knowledge_base.embedding import (
+                    encode_chunks,
+                    load_embedding_model,
+                )
                 from rag_knowledge_base.vector_retrieval import search_chunk_vectors
 
-                model = SentenceTransformer(
-                    "intfloat/multilingual-e5-small",
-                    revision="fd1525a9fd15316a2d503bf26ab031a61d056e98",
-                    cache_folder=Path(__file__).resolve().parents[4]
-                    / ".cache"
-                    / "huggingface",
-                    device="cpu",
-                    token=False,
-                )
+                model = load_embedding_model()
                 chunk_embeddings = encode_chunks(model, chunks)
                 for query in args.query:
                     results = search_chunk_vectors(
@@ -107,20 +100,13 @@ def main() -> None:
                     documents, evaluation_queries, args.k
                 )
             elif args.method == "vector":
-                from sentence_transformers import SentenceTransformer
-
-                from rag_knowledge_base.embedding import encode_documents
+                from rag_knowledge_base.embedding import (
+                    encode_documents,
+                    load_embedding_model,
+                )
                 from rag_knowledge_base.evaluation import evaluate_vector_queries
 
-                model = SentenceTransformer(
-                    "intfloat/multilingual-e5-small",
-                    revision="fd1525a9fd15316a2d503bf26ab031a61d056e98",
-                    cache_folder=Path(__file__).resolve().parents[4]
-                    / ".cache"
-                    / "huggingface",
-                    device="cpu",
-                    token=False,
-                )
+                model = load_embedding_model()
                 document_embeddings = encode_documents(model, documents)
                 end = time.perf_counter()
                 query_evaluations, evaluation_summary = evaluate_vector_queries(

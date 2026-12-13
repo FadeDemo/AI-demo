@@ -6,17 +6,14 @@ import platform
 import unittest
 from importlib.metadata import version
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
+from rag_knowledge_base import embedding
 from rag_knowledge_base.document_loader import load_document, load_documents
-from rag_knowledge_base.embedding import encode_documents, encode_query
 
-MODEL_ID = "intfloat/multilingual-e5-small"
-MODEL_REVISION = "fd1525a9fd15316a2d503bf26ab031a61d056e98"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-MODEL_CACHE = PROJECT_ROOT.parent.parent / ".cache" / "huggingface"
 DOCUMENT_IDS = ("超时.md", "日志.md", "预算.md")
 QUERIES = (
     "请求一直没有返回怎么办？",
@@ -32,13 +29,12 @@ QUERIES = (
 class RealEmbeddingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.model = SentenceTransformer(
-            MODEL_ID,
-            revision=MODEL_REVISION,
-            cache_folder=str(MODEL_CACHE),
-            device="cpu",
-            token=False,
-        )
+        with patch.object(
+            embedding, "SentenceTransformer", wraps=embedding.SentenceTransformer
+        ) as constructor:
+            cls.model = embedding.load_embedding_model()
+        cls.model_id = constructor.call_args.args[0]
+        cls.revision = constructor.call_args.kwargs["revision"]
 
     def test_encodes_fixed_inputs_then_prepares_full_corpus(self) -> None:
         corpus_root = PROJECT_ROOT / "data" / "docs"
@@ -48,7 +44,7 @@ class RealEmbeddingTests(unittest.TestCase):
             self.assertIsNotNone(document, f"Fixture document is empty: {doc_id}")
             documents.append(document)
 
-        document_embeddings = encode_documents(self.model, documents)
+        document_embeddings = embedding.encode_documents(self.model, documents)
         self.assertEqual(set(document_embeddings), set(DOCUMENT_IDS))
         dimension = self.model.get_embedding_dimension()
         self.assertEqual(dimension, 384)
@@ -57,33 +53,35 @@ class RealEmbeddingTests(unittest.TestCase):
             ("document", doc_id, document_embeddings[doc_id]) for doc_id in DOCUMENT_IDS
         ]
         for query in QUERIES:
-            encoded_inputs.append(("query", query, encode_query(self.model, query)))
+            encoded_inputs.append(
+                ("query", query, embedding.encode_query(self.model, query))
+            )
 
         results = []
-        for kind, label, embedding in encoded_inputs:
-            self.assertEqual(len(embedding), dimension, msg=label)
-            norm = float(np.linalg.norm(embedding))
+        for kind, label, vector in encoded_inputs:
+            self.assertEqual(len(vector), dimension, msg=label)
+            norm = float(np.linalg.norm(vector))
             self.assertAlmostEqual(norm, 1.0, delta=1e-5, msg=label)
             results.append(
                 {
                     "kind": kind,
                     "input": label,
-                    "dimension": len(embedding),
+                    "dimension": len(vector),
                     "norm": norm,
                 }
             )
 
         all_documents = load_documents(corpus_root)
-        all_embeddings = encode_documents(self.model, all_documents)
+        all_embeddings = embedding.encode_documents(self.model, all_documents)
         self.assertEqual(len(all_embeddings), len(all_documents))
         self.assertEqual(set(all_embeddings), {doc.doc_id for doc in all_documents})
-        for doc_id, embedding in all_embeddings.items():
-            self.assertEqual(len(embedding), dimension, msg=doc_id)
+        for doc_id, vector in all_embeddings.items():
+            self.assertEqual(len(vector), dimension, msg=doc_id)
 
         report = {
-            "model": MODEL_ID,
-            "revision": MODEL_REVISION,
-            "device": "cpu",
+            "model": self.model_id,
+            "revision": self.revision,
+            "device": str(self.model.device),
             "dimension": dimension,
             "max_seq_length": self.model.max_seq_length,
             "query_prefix": "query: ",
