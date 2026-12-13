@@ -4,6 +4,8 @@
 
 项目使用独立虚拟环境，包含 50 篇练习文档。命令行可以列出已载入的文档，也能按编号查看原文。输入查询时，程序会返回匹配的片段、分数和原文位置。
 
+在[基于资料回答与 API](../../notes/rag/practice/grounded-generation-and-api.md) 一课中，可以通过本项目的 HTTP 服务提交文档，先查看检索命中的片段，再让模型回答同一个问题，核对每条陈述引用的原文。
+
 ## 代码组织
 
 项目自己的 Python 包名为 `rag_knowledge_base`，放在 `src/` 中。安装后，程序入口和测试都通过包名导入代码。
@@ -58,7 +60,7 @@ uv sync --locked
 uv run rag-knowledge-base data/docs
 ```
 
-`llm-shared` 通过本地可编辑依赖安装，并启用 `token-counting` 可选依赖来声明 Token 计数所需的 Transformers。需要使用共享包的 OpenAI 客户端时，在项目目录执行 `uv sync --locked --extra openai`，运行相关程序时使用 `uv run --extra openai`。
+`llm-shared` 通过本地可编辑依赖安装，并启用 `token-counting` 可选依赖来声明 Token 计数所需的 Transformers。
 
 运行后应显示 `载入 50 个文档`，随后逐行列出编号。`data/docs` 是必填的语料根目录参数，相对路径以运行命令时所在的目录为起点。
 
@@ -107,6 +109,93 @@ HF_HUB_OFFLINE=1 uv run rag-knowledge-base data/docs --method vector --k 5 \
 `--query`、`--doc-id` 和 `--evaluate` 每次最多选一个。三个参数都省略时，程序显示文档列表。查询为空白（例如 `--query ""`）或语料为空时，程序显示 `未找到匹配的chunk` 并正常退出。关键词查询仅含标点或没有共同词项时，也会显示这句提示。
 
 入口参数冲突、检索方法无效或 K 无效时，程序向标准错误输出报告原因，以状态码 2 退出。片段的编码输入超出长度上限，或模型返回无效向量时，向量查询也按这个方式报错。
+
+## 在本机运行 HTTP 服务
+
+服务启动时，知识库是空的，程序不会自动加载 `data/docs/` 里的 50 篇文档。服务只在内存中保存资料，重启后需要重新提交文档。
+
+### 准备和启动
+
+项目用 Uvicorn 运行 FastAPI 应用。服务启动时就会创建生成模型客户端，所以即使只想试用检索，也要配置生成模型。下面的命令会启用 `openai` 可选依赖，供[共享包的客户端](../llm-shared/src/llm_shared/adapter/openai_client.py)通过 OpenAI SDK 调用 Responses API。
+
+先在 `projects/rag-knowledge-base` 目录下的 `.env` 中填写配置。服务通过 `python-dotenv` 读取该文件，当前终端里已有的环境变量优先。请勿将密钥提交到仓库。
+
+| 变量              | 用途                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `API_KEY`         | 必填，生成模型服务的访问密钥                                                                                                   |
+| `BASE_URL`        | 必填，生成模型服务的 API 基础地址                                                                                              |
+| `MODEL`           | 必填，使用[共享包](../llm-shared/src/llm_shared/model_profiles.py)登记的 API 模型名，目前只登记了 DeepSeek 的 `deepseek-flash` |
+| `CONNECT_SECONDS` | 可选，连接超时时间，单位为秒                                                                                                   |
+| `SDK_MAX_RETRIES` | 可选，SDK 最多重试几次，填非负整数，`0` 表示不重试                                                                             |
+
+在同一目录运行以下命令。启动时要加载向量模型和生成模型的分词器，首次运行可能需要联网下载文件。
+
+```shell
+uv sync --locked --extra openai
+uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
+  --factory --host 127.0.0.1 --port 8000
+```
+
+服务只监听本机的 `127.0.0.1:8000`。保持终端运行，在浏览器打开[本机接口文档](http://127.0.0.1:8000/docs)。展开相应的 POST 接口，点击 `Try it out`，用示例 JSON 替换请求体，再点击 `Execute`。用完后在终端按 `Ctrl+C` 停止服务。
+
+### 用 `POST /ingest` 摄取文档
+
+**每次摄取成功后，新提交的整批文档会替换上一版。** 请把要保留的全部文档放进同一个 JSON 数组。提交空数组 `[]` 会清空资料。
+
+下面的例子节选自[教学材料](../../notes/rag/practice/practice-materials.md)中的 D1～D3。服务直接读取 `text` 里的正文，`source` 只用来标明出处。
+
+```json
+[
+  {
+    "doc_id": "requests.md",
+    "title": "请求处理",
+    "text": "只读查询首次尝试失败后，最多再试两次。认证失败立即停止。写入资料的操作不按这条规则自动重试。",
+    "source": "requests.md"
+  },
+  {
+    "doc_id": "cache.md",
+    "title": "查询缓存",
+    "text": "过期后重新检索。",
+    "source": "cache.md"
+  },
+  {
+    "doc_id": "logs.md",
+    "title": "运行记录",
+    "text": "星桥资料服务记录请求编号、处理阶段、耗时和失败类别。",
+    "source": "logs.md"
+  }
+]
+```
+
+服务先切分正文，再为每个片段生成向量。每个片段最多 128 个字符，相邻片段不重叠。成功后接口返回 HTTP 200 和资料版本号 `version`。这三份短文各占一个片段，所以文档数 `document_count` 和片段数 `chunk_count` 都是 3。
+
+同一批里出现重复的 `doc_id` 时，接口返回 HTTP 422。文档编号重复或生成向量失败时，服务都会保留上一版资料。
+
+### 用 `POST /retrieve` 查看检索结果
+
+下面的请求用关键词检索，最多取两个片段。将 `method` 改为 `vector` 就能试用向量检索。两种检索方式都不会调用生成模型。
+
+```json
+{ "question": "认证失败还需要重试吗？", "method": "keyword", "k": 2 }
+```
+
+响应里的 `version` 应与摄取时的版本号一致。`hits` 按得分从高到低排列，每项包含片段 `chunk` 和得分 `score`，最多返回 `k` 项。按示例做关键词检索，`requests.md` 得 4 分，`logs.md` 得 1 分。两篇都提到了“失败”，只有第一篇写明认证失败后该怎么做。
+
+### 用 `POST /answer` 获取带引用的回答
+
+把刚才的请求体原样提交给 `/answer`，无需传入 `hits`。服务会重新检索，按上下文预算选择证据。有片段入选时，服务会把问题和这些片段的原文发给配置的生成模型。练习时请使用公开资料。
+
+如果 `status` 为 `answered`，展开 `statements`，逐条核对陈述 `text` 和引用列表 `citations`。模型提供证据编号，服务根据本次实际发送的证据补上对应的片段和来源。本例的回答应说明认证失败后无需重试。查看引用的 `requests.md` 片段，应能找到原文“认证失败立即停止。”
+
+### 资料不足和请求失败时怎么看响应
+
+| 响应                                                 | 含义                                                                                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| HTTP 200，`status` 为 `insufficient_evidence`        | 没有片段入选，或模型判断证据不足。`statements` 为空列表。没有片段入选时，服务跳过生成调用。                         |
+| HTTP 409                                             | 服务启动后还没成功摄取过资料。先调用 `/ingest`，再检索或提问。                                                      |
+| HTTP 422                                             | 请求未通过校验。检索和回答都要求 `question` 去掉首尾空白后有内容，`method` 为 `keyword` 或 `vector`，`k` 为正整数。 |
+| HTTP 502，`detail` 为 `model_call_failed`            | 模型调用失败，例如重试后仍然超时。                                                                                  |
+| HTTP 502，`detail` 为 `generation_validation_failed` | 模型输出被截断、回答结构有误或引用了本次没有发送的证据编号。                                                        |
 
 ## 语料与文档加载
 

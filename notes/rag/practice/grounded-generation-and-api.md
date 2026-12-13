@@ -2,7 +2,7 @@
 title: 基于资料回答与 API
 type: concept
 area: rag
-status: learning
+status: completed
 created: 2026-11-18
 updated: 2026-11-25
 tags:
