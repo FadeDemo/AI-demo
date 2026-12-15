@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -87,3 +88,23 @@ def prepare_chunks(
     for document in documents:
         chunks.extend(chunk_document(document, document_version, chunk_size, overlap))
     return chunks
+
+
+def find_section_starts(
+    text: str,
+) -> list[tuple[int, tuple[str, ...]]]:
+    offset: int = 0
+    in_code_block: bool = False
+    heading_stack: list[tuple[int, str]] = []
+    sections: list[tuple[int, tuple[str, ...]]] = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("```"):
+            in_code_block = not in_code_block
+        if match := re.match(r"^(#{1,6}) (.+)", line):
+            if not in_code_block and (
+                not heading_stack or heading_stack[-1][0] < len(match.groups(1))
+            ):
+                heading_stack.append(len(match.groups(1), match.groups(1)))
+            elif not in_code_block and heading_stack:
+                pass
+        offset += len(line)
