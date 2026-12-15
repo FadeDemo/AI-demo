@@ -121,6 +121,7 @@ class PromptFormat(StrEnum):
     DEEPSEEK_V4 = "deepseek-v4"
     DEEPSEEK_V41 = "deepseek-v4.1"
     DEEPSEEK_V41_1017 = "deepseek-v4.1-1017"
+    DEEPSEEK_V41_1214 = "deepseek-v4.1-1214"
 
 
 @dataclass(frozen=True)

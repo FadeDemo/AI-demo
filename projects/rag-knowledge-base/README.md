@@ -128,7 +128,7 @@ HF_HUB_OFFLINE=1 uv run rag-knowledge-base data/docs --method vector --k 5 \
 | `CONNECT_SECONDS` | 可选，连接超时时间，单位为秒                                                                                                   |
 | `SDK_MAX_RETRIES` | 可选，SDK 最多重试几次，填非负整数，`0` 表示不重试                                                                             |
 
-在同一目录运行以下命令。启动时要加载向量模型和生成模型的分词器，首次运行可能需要联网下载文件。
+在同一目录运行以下命令。服务启动时会加载检索用的向量模型和生成模型的分词器。如果本地缓存不完整，启动时需要联网下载缺少的文件。
 
 ```shell
 uv sync --locked --extra openai

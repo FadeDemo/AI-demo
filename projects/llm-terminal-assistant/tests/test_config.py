@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from llm_shared.config import ModelClientConfig
-from llm_shared.model_profiles import DEEPSEEK_V41_FLASH_1017
+from llm_shared.model_profiles import DEEPSEEK_V41_FLASH_1214
 
 from llm_terminal_assistant.client_factory import create_model_client
 from llm_terminal_assistant.config import (
@@ -168,11 +168,11 @@ class ModelConfigTests(unittest.TestCase):
                 ):
                     self.load_config({name: value})
 
-    def test_deepseek_api_id_resolves_to_1017_profile(self):
+    def test_deepseek_api_id_resolves_to_1214_profile(self):
         config = self.load_config({"MODEL": "deepseek-flash", "PROVIDER": "openai"})
 
         self.assertEqual(config.client.model, "deepseek-flash")
-        self.assertIs(config.model_profile, DEEPSEEK_V41_FLASH_1017)
+        self.assertIs(config.model_profile, DEEPSEEK_V41_FLASH_1214)
 
     def test_stream_output_setting_parses_booleans_ignoring_case_and_whitespace(self):
         cases = (

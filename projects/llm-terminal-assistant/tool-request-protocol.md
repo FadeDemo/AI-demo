@@ -99,13 +99,14 @@ DeepSeek 托管 Responses API 明确支持 `function_call_output`，但没有明
 - 转换不修改原始请求、消息或工具定义。除上述调用归并外，保留输入项的顺序和正文，调用与结果通过各自 ID 对应。
 - `Budgeter.check()` 在编码和计数前拒绝空输入列表，抛出 `ValueError`；包含空正文消息的非空列表仍然有效。`to_deepseek_messages` 对空列表返回空列表，不单独补入工具定义。
 - 工具参数 Schema 属于工具定义，应参与编码。约束最终响应的结构化输出 Schema 属于另一条链路，保持 [AGENTS.md 中的编码边界](AGENTS.md#结构化输出与工具参数-schema-的编码边界)。
-- DeepSeek V4、V4.1 与 V4.1-Flash-1017 共用项目消息映射，并分别使用固定版本的官方编码器。1017 档案通过 `PromptFormat.DEEPSEEK_V41_1017` 选择独立实现，旧档案继续使用原实现。三个版本都应验证工具定义、调用与结果进入编码文本。
+- DeepSeek V4、V4.1、V4.1-Flash-1017 和 V4.1-Flash-1214 共用消息映射，各自使用固定版本的官方编码器。四个版本都要验证工具定义、调用和结果是否进入编码文本。
+- [计数器工厂](../llm-shared/src/llm_shared/token_counter_factory.py)根据 `prompt_format` 选择计数方式。对于 `PromptFormat.DEEPSEEK_V41_1214`，计数器会把 `encode_messages` 的返回值原样传给 `tokenize_prompt`。它根据编码器记录的位置识别模板标记。即使工具返回了 `<｜Assistant｜>`，这串字符也会按普通文字计数。
 - 本地预算依据内置编码器及 Token 计数器计算；官方公开格式可以作为实现依据，但不能保证本地编码文本和 Token 数与托管服务完全相同。
 
 ## 官方依据
 
-- [DeepSeek V4.1-Flash-1017 官方编码说明（当前档案固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/README.md)：当前预算编码使用的消息格式与工具编码；本地副本的 revision、哈希及许可证见[来源记录](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。
-
+- [DeepSeek V4.1-Flash-1214 官方编码说明](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/1589ebaad349c28fa53ee02584ff0b48c1728522/encoding/README.md)介绍了如何保留模板标记的位置。当前档案使用的版本、哈希和许可证见[1214 来源记录](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1214/UPSTREAM.md)。
+- [DeepSeek V4.1-Flash-1017 官方编码说明](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/README.md)对应 [1017 档案的编码器](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。
 - [DeepSeek V4 官方编码说明（项目固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731/blob/7872f01b1d1fe23eabc4c98b48bffcef5a386062/encoding/README.md)：消息级工具定义、assistant 工具调用与工具结果的编码规则。
 - [DeepSeek V4.1 官方编码说明（项目固定版本）](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/dba1be0a40aa45a94ad051997016db3960a90277/encoding/README.md)：对应版本的消息格式和工具编码。
 - [DeepSeek Responses API 中文指南](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)与[英文指南](https://api-docs.deepseek.com/guides/responses_api/)：该 API 的调用归并说明及工具结果支持。

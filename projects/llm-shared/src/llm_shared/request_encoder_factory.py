@@ -17,6 +17,10 @@ def create_request_encoder(model_profile: ModelProfile) -> RequestEncoder:
             from llm_shared._vendor.deepseek_ai.deepseek_v41_1017 import (
                 encode_messages,
             )
+        case PromptFormat.DEEPSEEK_V41_1214:
+            from llm_shared._vendor.deepseek_ai.deepseek_v41_1214 import (
+                encode_messages,
+            )
         case _:
             raise ValueError(
                 f"Unsupported prompt format: {model_profile.prompt_format}"

@@ -17,6 +17,7 @@ from llm_shared.model_profiles import (
     DEEPSEEK_V4_FLASH,
     DEEPSEEK_V41_FLASH,
     DEEPSEEK_V41_FLASH_1017,
+    DEEPSEEK_V41_FLASH_1214,
 )
 from llm_shared.stream.events import EndEvent, TextDeltaEvent, UsageEvent
 from llm_shared.tools.definition import ToolDefinition
@@ -403,7 +404,7 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(timeout.as_dict(), {**original_defaults, "connect": 0.25})
         self.assertEqual(DEFAULT_TIMEOUT.as_dict(), original_defaults)
 
-    def test_ultra_is_allowed_only_by_1017_profile_and_sent_unchanged(self):
+    def test_ultra_is_allowed_by_1017_and_1214_and_sent_unchanged(self):
         client = OpenAIClient.__new__(OpenAIClient)
         client.model = "deepseek-flash"
         responses = RecordingResponses()
@@ -418,9 +419,11 @@ class OpenAIClientTests(unittest.IsolatedAsyncioTestCase):
                     "ultra", profile.allowed_reasoning_efforts
                 )
 
-        client.validate_reasoning_effort(
-            "ultra", DEEPSEEK_V41_FLASH_1017.allowed_reasoning_efforts
-        )
+        for profile in (DEEPSEEK_V41_FLASH_1017, DEEPSEEK_V41_FLASH_1214):
+            with self.subTest(profile=profile.profile_id):
+                client.validate_reasoning_effort(
+                    "ultra", profile.allowed_reasoning_efforts
+                )
         client.send(
             ModelRequest(
                 input=[Message("user", "question")],

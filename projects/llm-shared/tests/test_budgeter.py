@@ -7,6 +7,7 @@ from llm_shared.budgeter_factory import create_budgeter_for_profile
 from llm_shared.message import Message
 from llm_shared.model import ModelLimits, ModelRequest, PromptFormat
 from llm_shared.model_profiles import DEEPSEEK_V41_FLASH_1017
+from llm_shared.token_counter_factory import create_token_counter
 
 
 class MessageEncoder:
@@ -25,14 +26,14 @@ class BudgeterFactoryTests(unittest.TestCase):
     def test_unsupported_format_is_rejected_before_loading_tokenizer(self) -> None:
         profile = replace(DEEPSEEK_V41_FLASH_1017, prompt_format=PromptFormat.FAKE)
         tokenizer_adapter = Mock()
-        with (
-            patch.dict(
-                "sys.modules",
-                {"llm_shared.adapter.huggingface_tokenizer": tokenizer_adapter},
-            ),
-            self.assertRaisesRegex(ValueError, "Unsupported prompt format: fake"),
+        with patch.dict(
+            "sys.modules",
+            {"llm_shared.adapter.huggingface_tokenizer": tokenizer_adapter},
         ):
-            create_budgeter_for_profile(profile, safety_margin_tokens=0)
+            with self.assertRaisesRegex(ValueError, "Unsupported prompt format: fake"):
+                create_budgeter_for_profile(profile, safety_margin_tokens=0)
+            with self.assertRaisesRegex(ValueError, "Unsupported prompt format: fake"):
+                create_token_counter(profile)
 
         tokenizer_adapter.load_huggingface_tokenizer.assert_not_called()
 

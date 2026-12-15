@@ -12,6 +12,7 @@ from llm_shared.model_profiles import (
     DEEPSEEK_V4_FLASH,
     DEEPSEEK_V41_FLASH,
     DEEPSEEK_V41_FLASH_1017,
+    DEEPSEEK_V41_FLASH_1214,
 )
 from llm_shared.request_encoder_factory import create_request_encoder
 from llm_shared.tools.definition import ToolDefinition
@@ -75,32 +76,34 @@ def make_budgeter(
 
 
 class BudgeterTests(unittest.TestCase):
-    def test_1017_ultra_budget_encoding_matches_max(self):
-        counter = FixedTokenCounter(10)
-        budgeter = Budgeter(
-            token_counter=counter,
-            request_encoder=create_request_encoder(DEEPSEEK_V41_FLASH_1017),
-            model_limits=DEEPSEEK_V41_FLASH_1017.limit,
-            safety_margin_tokens=0,
-        )
-        requests = [
-            ModelRequest(
-                input=[Message("user", "QUESTION_SENTINEL")],
-                reserved_output_tokens=20,
-                reasoning_effort=effort,
-            )
-            for effort in ("ultra", "max")
-        ]
+    def test_ultra_budget_encoding_matches_max_for_1017_and_1214(self):
+        for profile in (DEEPSEEK_V41_FLASH_1017, DEEPSEEK_V41_FLASH_1214):
+            with self.subTest(profile=profile.profile_id):
+                counter = FixedTokenCounter(10)
+                budgeter = Budgeter(
+                    token_counter=counter,
+                    request_encoder=create_request_encoder(profile),
+                    model_limits=profile.limit,
+                    safety_margin_tokens=0,
+                )
+                requests = [
+                    ModelRequest(
+                        input=[Message("user", "QUESTION_SENTINEL")],
+                        reserved_output_tokens=20,
+                        reasoning_effort=effort,
+                    )
+                    for effort in ("ultra", "max")
+                ]
 
-        for request in requests:
-            result = budgeter.check(request)
-            self.assertEqual(result.estimated_input_tokens, 10)
+                for request in requests:
+                    result = budgeter.check(request)
+                    self.assertEqual(result.estimated_input_tokens, 10)
 
-        self.assertEqual(len(counter.received_texts), 2)
-        self.assertEqual(counter.received_texts[0], counter.received_texts[1])
-        self.assertIn("Reasoning Effort: 100", counter.received_texts[0])
-        self.assertIn("QUESTION_SENTINEL", counter.received_texts[0])
-        self.assertEqual(requests[0].reasoning_effort, "ultra")
+                self.assertEqual(len(counter.received_texts), 2)
+                self.assertEqual(counter.received_texts[0], counter.received_texts[1])
+                self.assertIn("Reasoning Effort: 100", counter.received_texts[0])
+                self.assertIn("QUESTION_SENTINEL", counter.received_texts[0])
+                self.assertEqual(requests[0].reasoning_effort, "ultra")
 
     def test_deepseek_profiles_use_separate_shared_encoder_versions(self):
         from llm_shared._vendor.deepseek_ai.deepseek_v4 import (
@@ -110,20 +113,24 @@ class BudgeterTests(unittest.TestCase):
             encode_messages as old_encode,
         )
         from llm_shared._vendor.deepseek_ai.deepseek_v41_1017 import (
-            encode_messages as new_encode,
+            encode_messages as encode_1017,
+        )
+        from llm_shared._vendor.deepseek_ai.deepseek_v41_1214 import (
+            encode_messages as encode_1214,
         )
 
         for profile, expected_encoder in (
             (DEEPSEEK_V4_FLASH, v4_encode),
             (DEEPSEEK_V41_FLASH, old_encode),
-            (DEEPSEEK_V41_FLASH_1017, new_encode),
+            (DEEPSEEK_V41_FLASH_1017, encode_1017),
+            (DEEPSEEK_V41_FLASH_1214, encode_1214),
         ):
             with self.subTest(profile=profile.profile_id):
                 encoder = create_request_encoder(profile)
                 self.assertIsInstance(encoder, DeepSeekRequestEncoder)
                 self.assertIs(encoder.deepseek_message_encoder, expected_encoder)
 
-        self.assertEqual(len({v4_encode, old_encode, new_encode}), 3)
+        self.assertEqual(len({v4_encode, old_encode, encode_1017, encode_1214}), 4)
 
     def test_empty_input_is_rejected_before_encoding_or_counting(self):
         for tools in ([], [ToolDefinition("clock", "Read clock", {"type": "object"})]):
@@ -183,6 +190,7 @@ class BudgeterTests(unittest.TestCase):
             DEEPSEEK_V4_FLASH,
             DEEPSEEK_V41_FLASH,
             DEEPSEEK_V41_FLASH_1017,
+            DEEPSEEK_V41_FLASH_1214,
         ):
             with self.subTest(profile=profile.profile_id):
                 counter = FixedTokenCounter(10)
@@ -340,6 +348,7 @@ class BudgeterTests(unittest.TestCase):
             DEEPSEEK_V4_FLASH,
             DEEPSEEK_V41_FLASH,
             DEEPSEEK_V41_FLASH_1017,
+            DEEPSEEK_V41_FLASH_1214,
         ):
             with self.subTest(profile=profile.profile_id):
                 counter = FixedTokenCounter(estimated_input_tokens)

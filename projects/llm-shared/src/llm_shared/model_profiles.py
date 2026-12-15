@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from llm_shared.model import (
     ModelLimits,
     ModelProfile,
@@ -85,14 +87,25 @@ DEEPSEEK_V41_FLASH_1017 = ModelProfile(
     prompt_format=PromptFormat.DEEPSEEK_V41_1017,
 )
 
+# https://api-docs.deepseek.com/zh-cn/updates/
+# The 1214 release keeps the 1017 API limits and local sampling policy.
+DEEPSEEK_V41_FLASH_1214 = replace(
+    DEEPSEEK_V41_FLASH_1017,
+    profile_id="deepseek-v4.1-flash-1214",
+    repository="deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    revision="1589ebaad349c28fa53ee02584ff0b48c1728522",
+    prompt_format=PromptFormat.DEEPSEEK_V41_1214,
+)
+
 MODEL_PROFILES = {
     DEEPSEEK_V4_FLASH.profile_id: DEEPSEEK_V4_FLASH,
     DEEPSEEK_V41_FLASH.profile_id: DEEPSEEK_V41_FLASH,
     DEEPSEEK_V41_FLASH_1017.profile_id: DEEPSEEK_V41_FLASH_1017,
+    DEEPSEEK_V41_FLASH_1214.profile_id: DEEPSEEK_V41_FLASH_1214,
 }
 
 CURRENT_PROFILE_BY_API_MODEL_ID = {
-    "deepseek-flash": DEEPSEEK_V41_FLASH_1017.profile_id,
+    "deepseek-flash": DEEPSEEK_V41_FLASH_1214.profile_id,
 }
 
 

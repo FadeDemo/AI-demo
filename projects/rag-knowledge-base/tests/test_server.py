@@ -76,14 +76,17 @@ class CreateBudgeterTests(unittest.TestCase):
     def test_checks_answer_request_with_selected_profile_and_rag_margin(self) -> None:
         profile = resolve_model_profile("deepseek-flash")
         with patch(
-            "llm_shared.adapter.huggingface_tokenizer.load_huggingface_tokenizer"
-        ) as load:
-            load.return_value.encode.return_value = [10, 20, 30]
+            "llm_shared.budgeter_factory.create_token_counter"
+        ) as create_counter:
+            counter = create_counter.return_value
+            counter.count_tokens.return_value = 3
             budgeter = create_budgeter("deepseek-flash")
 
         result = budgeter.check(build_answer_request("认证失败还要重试吗？", {}, 4096))
 
-        load.assert_called_once_with(profile)
+        create_counter.assert_called_once_with(profile)
+        counter.count_tokens.assert_called_once()
+        self.assertIn("认证失败还要重试吗？", counter.count_tokens.call_args.args[0])
         self.assertEqual(result.estimated_input_tokens, 3)
         self.assertEqual(result.safety_margin_tokens, 1_024)
         self.assertEqual(

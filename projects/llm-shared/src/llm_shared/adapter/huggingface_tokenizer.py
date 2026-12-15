@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
@@ -31,3 +32,20 @@ class HuggingFaceTokenCounter(TokenCounter):
         add_special_tokens: bool = False,
     ) -> int:
         return len(self.tokenizer.encode(text, add_special_tokens=add_special_tokens))
+
+
+@dataclass
+class HuggingFacePromptTokenCounter(TokenCounter):
+    """Keep the template marker positions supplied by the request encoder."""
+
+    tokenizer: PreTrainedTokenizerBase
+    tokenize_prompt: Callable[[str, PreTrainedTokenizerBase], list[int]]
+
+    def count_tokens(
+        self,
+        text: str,
+        add_special_tokens: bool = False,
+    ) -> int:
+        if add_special_tokens:
+            raise ValueError("The encoded prompt already includes special tokens.")
+        return len(self.tokenize_prompt(text, self.tokenizer))

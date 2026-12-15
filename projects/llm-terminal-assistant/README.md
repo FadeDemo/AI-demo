@@ -22,7 +22,7 @@
 - 提供基于 JSON Schema Draft 2020-12 的学习卡片数据契约，并用真实 Schema 验证器完成默认离线测试。
 - 提供学习卡片的 JSON 解析、Schema 校验、来源业务规则校验和项目类型转换流水线；验证日志记录通过状态或失败类别、字段路径和请求 ID，不记录正文或异常回溯。
 - 提供独立的内存草稿幂等组件，通过本地测试模拟创建结果未送达调用方，并验证同键重放只创建一份草稿。
-- 使用固定 revision 的 DeepSeek-V4.1-Flash-1017 tokenizer 统计中文、英文、JSON 和 Python 代码样本的原始文本 Token 数。
+- 用固定版本的 DeepSeek-V4.1-Flash-1214 分词器统计中文、英文、JSON 和 Python 代码样本的 Token 数。
 - 提供显式的 `fake-model` 合成模型，使 fake 客户端可以在不安装真实 tokenizer、不读取模型缓存和不访问网络的情况下运行。
 
 当前课程阶段尚未将学习卡片生成和验证接入终端对话或远程模型请求，也没有实现旧历史摘要。应用级网络重试仅接入回答正文的流式入口。非流式调用使用同步 SDK，取消和总期限在调用前后及每个工具执行前检查，不会中断正在执行的同步调用；连接失败和超时等 SDK 异常仍会从 `OpenAIClient.send()` 原样抛出。流式流程根据适配层和消费者提供的结束原因决定是否重试，具体范围见[有预算的网络重试](#有预算的网络重试)。
@@ -77,7 +77,7 @@ tests/
 ```
 
 - `schemas/study-card.schema.json`：学习卡片的 JSON Schema Draft 2020-12 数据契约。
-- `budgeter_factory.py` 在本地创建 Fake 模型的预算器。对于其他模型，它将模型档案和安全余量交给共享包 `llm-shared`。共享包先按档案选择请求编码器，遇到不支持的格式就报错。选择成功后，才加载分词器并创建计数器和预算器。
+- `budgeter_factory.py` 为 `fake-model` 创建本地预算器。其他模型的预算器由 `llm-shared` 根据模型档案和安全余量创建。
 - `cli.py`：终端输入、多轮发送流程、安全元数据日志和结果展示。
 - `client_factory.py`：根据 provider 延迟导入并创建适配器；`ModelClient` 协议来自共享包 `llm-shared`。
 - `config.py`：加载项目根目录 `.env` 和进程环境变量。
@@ -104,13 +104,13 @@ cd projects/llm-terminal-assistant
 uv sync
 ```
 
-需要调用 OpenAI 或兼容 Responses API 的远程服务时，安装可选依赖：
+终端对话在发送请求前会检查 Token 预算。调用远程模型时，需要同时安装 OpenAI SDK 和分词器依赖。
 
 ```shell
-uv sync --extra openai
+uv sync --extra openai --extra token-counting
 ```
 
-需要运行 Token 计数入口时，安装 Hugging Face Transformers 计数依赖：
+如果只运行 `token-count`，安装分词器依赖即可。
 
 ```shell
 uv sync --extra token-counting
@@ -159,11 +159,11 @@ MODEL=<model-id>
 
 历史裁剪使用应用配置 `min_reserved_recent_turns` 声明至少保留的最近完整轮次数，当前默认值为 1。该值属于应用策略，不发送给模型服务，也不通过环境变量覆盖。
 
-### 当前 DeepSeek 模型档案
+### 使用 DeepSeek Flash
 
-`MODEL=deepseek-flash` 是发送给 DeepSeek Responses API 的模型 ID；项目将其解析为 `DEEPSEEK_V41_FLASH_1017`，档案 ID 为 `deepseek-v4.1-flash-1017`。本地 tokenizer 来自 [DeepSeek-V4.1-Flash-1017 官方仓库](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)，固定 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；预算编码使用同一 revision 的官方编码器，通过 `PromptFormat.DEEPSEEK_V41_1017` 独立分派，来源与哈希见[编码器来源记录](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1017/UPSTREAM.md)。本地固定版本用于明确计数依据，不能锁定浮动 API 模型 ID 背后的服务端版本。
+将 `MODEL` 设为 `deepseek-flash`。终端助手使用 [DeepSeek-V4.1-Flash-1214](../llm-shared/src/llm_shared/_vendor/deepseek_ai/deepseek_v41_1214/UPSTREAM.md) 的分词器估算请求的 Token 数。如果本机还没有缓存该分词器，启动时需要联网从 Hugging Face Hub 下载。
 
-旧 V4 和 V4.1 档案及其编码器仍保留，分别描述原有版本；当前模型映射不再指向它们。DeepSeek Responses API 的 `reasoning.effort` 可通过 `REASONING_EFFORT` 配置，新档案允许 `minimal/low/medium/high/xhigh/max/ultra`，`none` 由客户端单独放行以关闭思考。预算编码将 `ultra` 按 `max` 编码，发送给 API 的值仍为 `ultra`。历史兼容依据与参数边界见[项目 Agent 规则](AGENTS.md#deepseek-模型档案与推理强度的兼容边界)。
+通过 `PROVIDER=openai` 调用 DeepSeek Responses API 时，可将 `REASONING_EFFORT` 设为 `minimal`、`low`、`medium`、`high`、`xhigh`、`max` 或 `ultra`。设为 `none` 可关闭思考。省略该变量时，客户端不发送推理强度参数。
 
 ## 运行
 
@@ -188,14 +188,14 @@ Model request: input_item_count=4 message_count=4 tool_call_count=0 tool_result_
 
 默认 fake 响应不提出工具调用，因此两轮都只有普通消息；请求仍携带注册表中的工具定义。日志不应出现消息正文。
 
-如果只让生成客户端使用 fake 响应，同时仍按 DeepSeek-V4.1-Flash-1017 的真实消息格式和 tokenizer 检查预算，则执行：
+要按 DeepSeek Flash 的消息格式检查请求预算，同时让本地客户端返回固定回答，可以运行下面的命令。
 
 ```shell
 PROVIDER=faked MODEL=deepseek-flash \
   uv run --extra token-counting llm-terminal-assistant
 ```
 
-这条路径不会调用远程模型生成服务，但首次准备 tokenizer 时仍可能访问 Hugging Face Hub。准备缓存后可以设置 `HF_HUB_OFFLINE=1` 强制只读取本地文件。fake 客户端和模型计数契约是两个独立选择；程序不会因为 provider 是 `faked` 而把真实模型的计数规则静默替换为合成规则。
+这条命令不会向模型服务发送请求。分词器缓存好后，可以设置 `HF_HUB_OFFLINE=1`，让 Hugging Face Hub 只读取本地文件。
 
 ### 请求预算
 
@@ -260,7 +260,7 @@ remaining_tokens = context_window_tokens
 配置 `PROVIDER=openai`、凭据、基础 URL 和模型后执行：
 
 ```shell
-uv run --extra openai llm-terminal-assistant
+uv run --extra openai --extra token-counting llm-terminal-assistant
 ```
 
 这条路径会访问远程模型服务，可能产生费用并占用速率限额。只有手动集成验收才应使用真实凭据；默认验证使用 fake。
@@ -287,7 +287,9 @@ REASONING_EFFORT=high \
 
 这条命令会发出 60 次真实模型请求，可能产生费用并受到速率限制。`--output` 必须指向尚不存在的文件，脚本不会覆盖已有结果；每完成一次请求就立即追加并刷新一条 JSONL 记录，因此中途失败时已完成的结果仍会保留。只要有请求失败，脚本会继续记录剩余请求，并最终返回非零退出码。
 
-示例中的 16384 是本项目针对 `deepseek-v4-flash` 且 OpenAI Responses API 的 `reasoning.effort` 为 `high` 时采用的实验上限，不是所有模型和任务的通用默认值。较早使用 512 和 1024 的实验都观察到 reasoning tokens 在产生正文前耗尽输出预算；16384 的正式实验中 60 条请求均正常完成。这些结论是在 DeepSeek-V4-Flash-0731 上测得的。该模型已下线：旧模型名 `deepseek-v4-flash` 仍可调用，但请求现在由 DeepSeek-V4.1-Flash-1017 提供服务，因此这个上限对当前被服务的模型是否同样适用，尚未验证。本节已保存的结果（`sampling-results/` 下的 JSONL）同样由该模型产生，与改用 `deepseek-flash` 重新运行所得的结果不属于同一个模型，不宜合并比较。`max_output_tokens` 只声明请求允许使用的上限，不要求每条响应消耗完该额度；实际用量仍以服务返回的 usage 为准。
+示例中的 16384 来自一次 DeepSeek-V4-Flash-0731 采样实验。当时使用的模型名是 `deepseek-v4-flash`，Responses API 的 `reasoning.effort` 设为 `high`。上限设为 512 或 1024 时，模型有时还没输出正文，推理就用完了全部额度。调到 16384 后，正式实验的 60 次请求都正常完成。`max_output_tokens` 只规定输出上限，实际用量见响应中的 `usage`。
+
+`sampling-results/` 中保存的是 DeepSeek-V4-Flash-0731 的实验结果。按上面的命令重新运行时，[DeepSeek 会用当前的 Flash 模型处理请求](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。请将两次实验的结果分开分析，并根据新模型的实际用量判断 16384 是否够用。
 
 每条记录包含输入编号、输入正文、模型、运行序号、所选变量、完整采样设置、输出预算、输出、结束原因、usage 和错误状态。另一个采样参数从环境配置读取；如果省略对应环境变量，它在所有请求中都保持省略，并在记录中保存为 `null`。
 
@@ -334,7 +336,7 @@ SDK_MAX_RETRIES=0 \
 
 ### Token 计数
 
-计数入口使用项目模型标识 `deepseek-flash` 查找模型配置，再通过 Hugging Face Transformers 的 `AutoTokenizer.from_pretrained()` 加载 DeepSeek 官方 `deepseek-ai/DeepSeek-V4.1-Flash-1017` 仓库中固定 revision 的 tokenizer。它读取 `samples/token-counting/` 下的中文、英文、JSON 和 Python 文件原始文本，输出样本路径、原文、Python `len()` 字符数、Token 数、模型标识、仓库、revision 及计数工具版本。
+`token-count` 用所选模型的分词器统计 `samples/token-counting/` 下的中文、英文、JSON 和 Python 代码样本。它直接统计文件原文，不添加对话模板。输出包括样本路径、原文、字符数和 Token 数，也列出模型名、分词器来源和版本，便于复现结果。
 
 在项目目录执行：
 
@@ -342,14 +344,16 @@ SDK_MAX_RETRIES=0 \
 MODEL=deepseek-flash uv run --extra token-counting token-count
 ```
 
-首次运行时，Hugging Face Transformers 可能访问 Hugging Face Hub 并把 tokenizer 文件下载到本地缓存；这一步不调用远程模型推理 API，也不产生模型推理费用。`token-count` 是使用真实 tokenizer 的计数入口，不作为项目后续默认自动化测试的一部分，因为全新测试环境不一定已有 tokenizer 缓存，也不应为了运行测试而访问网络。后续预算器测试改用不读取 Hugging Face 缓存的确定性 fake 计数器。默认缓存目录为 `~/.cache/huggingface/hub`，可通过 Hugging Face Hub 的 `HF_HOME` 或 `HF_HUB_CACHE` 环境变量修改。缓存准备完成后，可通过 Hugging Face Hub 的 `HF_HUB_OFFLINE=1` 环境变量强制只使用本地缓存：
+这条命令只在本地计数，不调用模型服务。Hugging Face Hub 默认把分词器缓存在 `~/.cache/huggingface/hub`，可通过 `HF_HOME` 或 `HF_HUB_CACHE` 更改缓存位置。缓存好分词器后，可以离线运行。
 
 ```shell
 HF_HUB_OFFLINE=1 MODEL=deepseek-flash \
   uv run --extra token-counting token-count
 ```
 
-离线命令在指定 revision 的 tokenizer 文件尚未缓存时会失败。Hugging Face Hub 的[缓存说明](https://huggingface.co/docs/huggingface_hub/main/guides/manage-cache)和[环境变量参考](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables)描述了缓存位置与离线开关。本次样本计数结果和观察结论记录在 [Token 与上下文窗口练习回答](../../notes/llm/answers/tokens-and-context.md)中。该记录中的计数由 DeepSeek-V4-Flash-0731 的 tokenizer 产生；上述入口现在加载 DeepSeek-V4.1-Flash-1017 的 tokenizer，因此重新计数得到的数值未必与记录一致。
+如果离线运行时找不到分词器，请检查 [Hugging Face Hub 的缓存位置](https://huggingface.co/docs/huggingface_hub/main/guides/manage-cache)和[环境变量](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables)，或先联网运行一次。
+
+[Token 与上下文窗口练习回答](../../notes/llm/answers/tokens-and-context.md)使用了 DeepSeek-V4-Flash-0731 的分词器。使用其他版本时，同一份样本的计数可能不同。
 
 ## 回答正文的流式展示
 
