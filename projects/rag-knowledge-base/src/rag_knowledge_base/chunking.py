@@ -16,7 +16,7 @@ class Chunk:
     start: int
     end: int
     text: str
-    section: str | None = None
+    section: tuple[str, ...] = ()
 
 
 def split_text(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
@@ -55,7 +55,17 @@ def chunk_document(
 ) -> list[Chunk]:
     chunks = []
     splited_text = split_text(document.text, chunk_size, overlap)
+    sections = (
+        find_section_starts(document.text)
+        if document.source.lower().endswith(".md")
+        else []
+    )
+    section_index: int = 0
+    current_section: tuple[str, ...] = ()
     for start, end, text in splited_text:
+        while section_index < len(sections) and sections[section_index][0] <= start:
+            current_section = sections[section_index][1]
+            section_index += 1
         chunk_id = {
             "doc_id": document.doc_id,
             "document_version": document_version,
@@ -73,6 +83,7 @@ def chunk_document(
             start=start,
             end=end,
             text=text,
+            section=current_section,
         )
         chunks.append(chunk)
     return chunks
@@ -100,11 +111,52 @@ def find_section_starts(
     for line in text.splitlines(keepends=True):
         if line.startswith("```"):
             in_code_block = not in_code_block
-        if match := re.match(r"^(#{1,6}) (.+)", line):
-            if not in_code_block and (
-                not heading_stack or heading_stack[-1][0] < len(match.groups(1))
-            ):
-                heading_stack.append(len(match.groups(1), match.groups(1)))
-            elif not in_code_block and heading_stack:
-                pass
+        if not in_code_block and (match := re.match(r"^(#{1,6}) (.+)", line)):
+            while heading_stack and heading_stack[-1][0] >= len(match.group(1)):
+                heading_stack.pop()
+            heading_stack.append((len(match.group(1)), match.group(2)))
+            path = tuple(title for _, title in heading_stack)
+            sections.append((offset, path))
+        offset += len(line)
+    return sections
+
+
+def build_section_ranges(
+    text_length: int,
+    sections: list[tuple[int, tuple[str, ...]]],
+) -> list[tuple[int, int]]:
+    start: int = 0
+    ranges: list[tuple[int, int]] = []
+    for section_start, _ in sections:
+        if section_start > start:
+            ranges.append((start, section_start))
+        start = section_start
+    if start < text_length:
+        ranges.append((start, text_length))
+    return ranges
+
+
+def build_paragraph_ranges(
+    text: str,
+    section_start: int,
+    section_end: int,
+    *,
+    is_markdown: bool,
+) -> list[tuple[int, int]]:
+    offset: int = section_start
+    paragraph_start: int = section_start
+    in_code_block: bool = False
+    ranges: list[tuple[int, int]] = []
+    for line in text[section_start:section_end].splitlines(keepends=True):
+        if line.startswith("```"):
+            in_code_block = not in_code_block
+        if (
+            is_markdown
+            and not in_code_block
+            and (_ := re.match(r"^(#{1,6}) (.+)", line))
+        ):
+            ranges.append((offset, offset + len(line)))
+            paragraph_start = offset + len(line)
+            continue
+
         offset += len(line)

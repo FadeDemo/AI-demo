@@ -1,9 +1,15 @@
-"""验证固定长度切分和文档片段记录。"""
+"""验证固定长度切分、章节识别和文档片段记录。"""
 
 import unittest
 from dataclasses import replace
 
-from rag_knowledge_base.chunking import Chunk, chunk_document, split_text
+from rag_knowledge_base.chunking import (
+    Chunk,
+    build_section_ranges,
+    chunk_document,
+    find_section_starts,
+    split_text,
+)
 from rag_knowledge_base.document import Document
 
 
@@ -62,6 +68,72 @@ class SplitTextTests(unittest.TestCase):
                     split_text("", chunk_size, overlap)
 
 
+class FindSectionStartsTests(unittest.TestCase):
+    def test_tracks_character_offsets_and_heading_paths(self) -> None:
+        text = "# 请求处理\n\n## 等待\n### 超时\n## 重试\n# 日志"
+
+        self.assertEqual(
+            find_section_starts(text),
+            [
+                (0, ("请求处理",)),
+                (8, ("请求处理", "等待")),
+                (14, ("请求处理", "等待", "超时")),
+                (21, ("请求处理", "重试")),
+                (27, ("日志",)),
+            ],
+        )
+
+    def test_ignores_code_comments_and_resumes_after_code_block(self) -> None:
+        text = "# 请求处理\n```python\n# 注释\n```\n## 重试"
+
+        self.assertEqual(
+            find_section_starts(text),
+            [
+                (0, ("请求处理",)),
+                (text.index("## 重试"), ("请求处理", "重试")),
+            ],
+        )
+
+    def test_requires_a_space_after_one_to_six_hashes(self) -> None:
+        text = "#缺少空格\n####### 超过六级\n###### 细节"
+
+        self.assertEqual(
+            find_section_starts(text), [(text.index("###### 细节"), ("细节",))]
+        )
+
+    def test_returns_no_sections_for_empty_or_plain_text(self) -> None:
+        for text in ("", "普通正文\n\n没有标题。"):
+            with self.subTest(text=text):
+                self.assertEqual(find_section_starts(text), [])
+
+
+class BuildSectionRangesTests(unittest.TestCase):
+    def test_each_range_ends_at_the_next_heading_or_document_end(self) -> None:
+        sections = [
+            (0, ("请求处理",)),
+            (8, ("请求处理", "等待")),
+            (55, ("请求处理", "重试")),
+        ]
+
+        self.assertEqual(
+            build_section_ranges(107, sections), [(0, 8), (8, 55), (55, 107)]
+        )
+
+    def test_preserves_preamble_and_consecutive_headings(self) -> None:
+        text = "前言\n# 请求处理\n## 重试\n认证失败立即停止。"
+
+        ranges = build_section_ranges(len(text), find_section_starts(text))
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["前言\n", "# 请求处理\n", "## 重试\n认证失败立即停止。"],
+        )
+
+    def test_text_without_headings_has_no_empty_ranges(self) -> None:
+        self.assertEqual(build_section_ranges(0, []), [])
+        self.assertEqual(build_section_ranges(10, []), [(0, 10)])
+
+
 class ChunkDocumentTests(unittest.TestCase):
     def test_returns_exact_slices_with_document_metadata(self) -> None:
         document = Document(
@@ -85,7 +157,40 @@ class ChunkDocumentTests(unittest.TestCase):
                 self.assertEqual(chunk.document_version, "v1")
                 self.assertEqual(chunk.title, document.title)
                 self.assertEqual(chunk.source, document.source)
-                self.assertIsNone(chunk.section)
+                self.assertEqual(chunk.section, ())
+
+    def test_uses_chunk_start_when_a_chunk_spans_multiple_headings(self) -> None:
+        prefix = "# 请求处理\n## 等待\n最多等五秒。\n## 重试\n"
+        rule = "认证失败立即停止。"
+        document = Document("requests.md", "请求处理", prefix + rule, "requests.md")
+
+        chunks = chunk_document(document, "v1", chunk_size=len(prefix), overlap=0)
+
+        self.assertEqual(
+            [(chunk.text, chunk.section) for chunk in chunks],
+            [(prefix, ("请求处理",)), (rule, ("请求处理", "重试"))],
+        )
+        for chunk in chunks:
+            self.assertEqual(chunk.text, document.text[chunk.start : chunk.end])
+
+    def test_overlapping_chunks_before_at_and_after_first_heading(self) -> None:
+        text = "前言说明\n# 重试\n认证失败立即停止。"
+        document = Document("guide.md", "指南", text, "docs/guide.md")
+
+        chunks = chunk_document(document, "v1", chunk_size=9, overlap=4)
+
+        self.assertEqual(
+            [(chunk.start, chunk.section) for chunk in chunks],
+            [(0, ()), (5, ("重试",)), (10, ("重试",))],
+        )
+
+    def test_plain_text_keeps_an_empty_section_even_with_heading_syntax(self) -> None:
+        text = "# 重试\n认证失败立即停止。"
+        document = Document("guide.txt", "指南", text, "docs/guide.txt")
+
+        (chunk,) = chunk_document(document, "v1", chunk_size=len(text), overlap=0)
+
+        self.assertEqual(chunk.section, ())
 
     def test_chunk_id_is_stable_and_distinguishes_inputs(self) -> None:
         document = Document("guide.md", "指南", "ABCD", "docs/guide.md")
