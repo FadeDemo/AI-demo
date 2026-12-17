@@ -143,20 +143,38 @@ def build_paragraph_ranges(
     *,
     is_markdown: bool,
 ) -> list[tuple[int, int]]:
-    offset: int = section_start
-    paragraph_start: int = section_start
-    in_code_block: bool = False
+    """按标题行、正文段落和代码块划分章节，保留它们在原文中的位置。"""
     ranges: list[tuple[int, int]] = []
+    paragraph_start = section_start
+    offset = section_start
+    in_code_block = False
+    pending_break = False
+
     for line in text[section_start:section_end].splitlines(keepends=True):
-        if line.startswith("```"):
-            in_code_block = not in_code_block
-        if (
-            is_markdown
-            and not in_code_block
-            and (_ := re.match(r"^(#{1,6}) (.+)", line))
-        ):
-            ranges.append((offset, offset + len(line)))
-            paragraph_start = offset + len(line)
+        line_start = offset
+        offset += len(line)
+
+        is_code_marker = is_markdown and line.startswith("```")
+        if in_code_block:
+            if is_code_marker:
+                in_code_block = False
+                pending_break = True
             continue
 
-        offset += len(line)
+        # 等下一行非空内容出现再结束上一段，让分隔空行留在上一段末尾。
+        if not line.strip():
+            pending_break = True
+            continue
+
+        is_heading = is_markdown and re.match(r"^#{1,6} .+", line) is not None
+        starts_paragraph = pending_break or is_heading or is_code_marker
+        if starts_paragraph and paragraph_start < line_start:
+            ranges.append((paragraph_start, line_start))
+            paragraph_start = line_start
+
+        in_code_block = is_code_marker
+        pending_break = is_heading
+
+    if paragraph_start < section_end:
+        ranges.append((paragraph_start, section_end))
+    return ranges

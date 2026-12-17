@@ -1,10 +1,11 @@
-"""验证固定长度切分、章节识别和文档片段记录。"""
+"""验证固定长度切分、章节和段落的划分以及文档片段记录。"""
 
 import unittest
 from dataclasses import replace
 
 from rag_knowledge_base.chunking import (
     Chunk,
+    build_paragraph_ranges,
     build_section_ranges,
     chunk_document,
     find_section_starts,
@@ -132,6 +133,66 @@ class BuildSectionRangesTests(unittest.TestCase):
     def test_text_without_headings_has_no_empty_ranges(self) -> None:
         self.assertEqual(build_section_ranges(0, []), [])
         self.assertEqual(build_section_ranges(10, []), [(0, 10)])
+
+
+class BuildParagraphRangesTests(unittest.TestCase):
+    def test_course_example_separates_the_heading_and_two_paragraphs(self) -> None:
+        text = (
+            "## 重试规则\n"
+            "只读查询首次尝试失败后，最多再试两次。认证失败立即停止。\n\n"
+            "写入资料的操作不按这条规则自动重试。"
+        )
+
+        ranges = build_paragraph_ranges(text, 0, len(text), is_markdown=True)
+
+        self.assertEqual(ranges, [(0, 8), (8, 38), (38, 56)])
+
+    def test_uses_document_offsets_and_stops_at_the_section_end(self) -> None:
+        text = "前言\n# 等待\n\n第一行。\n第二行。\n\n\n第三行。\n# 重试"
+        section_start = text.index("# 等待")
+        section_end = text.index("# 重试")
+
+        ranges = build_paragraph_ranges(
+            text, section_start, section_end, is_markdown=True
+        )
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["# 等待\n\n", "第一行。\n第二行。\n\n\n", "第三行。\n"],
+        )
+
+    def test_trailing_blank_line_stays_with_the_heading(self) -> None:
+        text = "# 请求处理\n\n"
+
+        self.assertEqual(
+            build_paragraph_ranges(text, 0, len(text), is_markdown=True), [(0, 8)]
+        )
+
+    def test_code_blocks_keep_both_markers_and_internal_blank_lines(self) -> None:
+        code = "```python\nx = 1\n\n# 注释\n```\n"
+        cases = (
+            ["说明\n", code, "结束"],
+            ["说明\n\n", code + "\n", "结束"],
+            [code, "```\n```"],
+        )
+        for expected in cases:
+            text = "".join(expected)
+            with self.subTest(text=text):
+                ranges = build_paragraph_ranges(text, 0, len(text), is_markdown=True)
+                self.assertEqual([text[start:end] for start, end in ranges], expected)
+
+    def test_plain_text_only_splits_on_blank_lines(self) -> None:
+        text = "# 标题\n```python\n甲\n\n乙\n```"
+
+        ranges = build_paragraph_ranges(text, 0, len(text), is_markdown=False)
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["# 标题\n```python\n甲\n\n", "乙\n```"],
+        )
+
+    def test_empty_section_returns_no_ranges(self) -> None:
+        self.assertEqual(build_paragraph_ranges("", 0, 0, is_markdown=True), [])
 
 
 class ChunkDocumentTests(unittest.TestCase):
