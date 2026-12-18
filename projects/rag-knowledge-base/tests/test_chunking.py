@@ -9,6 +9,9 @@ from rag_knowledge_base.chunking import (
     build_section_ranges,
     chunk_document,
     find_section_starts,
+    merge_paragraph_ranges,
+    split_by_heading_and_paragraph,
+    split_oversized_ranges,
     split_text,
 )
 from rag_knowledge_base.document import Document
@@ -195,7 +198,204 @@ class BuildParagraphRangesTests(unittest.TestCase):
         self.assertEqual(build_paragraph_ranges("", 0, 0, is_markdown=True), [])
 
 
+class MergeParagraphRangesTests(unittest.TestCase):
+    def test_course_example_merges_whole_paragraphs_up_to_the_limit(self) -> None:
+        paragraphs = [(0, 8), (8, 38), (38, 56)]
+        cases = (
+            (31, [(0, 8), (8, 38), (38, 56)]),
+            (38, [(0, 38), (38, 56)]),
+            (55, [(0, 38), (38, 56)]),
+            (56, [(0, 56)]),
+        )
+        for chunk_size, expected in cases:
+            with self.subTest(chunk_size=chunk_size):
+                self.assertEqual(
+                    merge_paragraph_ranges(paragraphs, chunk_size), expected
+                )
+
+    def test_merges_the_last_two_paragraphs_at_a_nonzero_offset(self) -> None:
+        paragraphs = [(3, 12), (12, 16), (16, 20)]
+
+        self.assertEqual(
+            merge_paragraph_ranges(paragraphs, chunk_size=10), [(3, 12), (12, 20)]
+        )
+
+    def test_does_not_merge_across_a_gap(self) -> None:
+        self.assertEqual(
+            merge_paragraph_ranges([(0, 8), (10, 20)], chunk_size=30),
+            [(0, 8), (10, 20)],
+        )
+
+    def test_empty_input_and_single_paragraph(self) -> None:
+        self.assertEqual(merge_paragraph_ranges([], chunk_size=10), [])
+        self.assertEqual(merge_paragraph_ranges([(5, 14)], chunk_size=10), [(5, 14)])
+
+
+class SplitOversizedRangesTests(unittest.TestCase):
+    def test_keeps_the_heading_and_splits_only_the_long_paragraph(self) -> None:
+        text = "# 重试\nABCDEFGHIJKLMN"
+        paragraphs = build_paragraph_ranges(text, 0, len(text), is_markdown=True)
+
+        ranges = split_oversized_ranges(text, paragraphs, chunk_size=6)
+
+        self.assertEqual(ranges, [(0, 5), (5, 11), (11, 17), (17, 19)])
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["# 重试\n", "ABCDEF", "GHIJKL", "MN"],
+        )
+
+    def test_restarts_at_each_paragraph_and_preserves_document_offsets(self) -> None:
+        text = "前言\n甲乙丙丁\n\nABCDEFGHIJKL"
+        paragraphs = [(3, 9), (9, 21)]
+
+        ranges = split_oversized_ranges(text, paragraphs, chunk_size=4)
+
+        self.assertEqual(ranges, [(3, 7), (7, 9), (9, 13), (13, 17), (17, 21)])
+        self.assertEqual("".join(text[start:end] for start, end in ranges), text[3:])
+
+    def test_empty_input_and_paragraphs_within_the_limit(self) -> None:
+        self.assertEqual(split_oversized_ranges("", [], 6), [])
+        self.assertEqual(
+            split_oversized_ranges("甲\n\nABCDEF", [(0, 3), (3, 9)], 6),
+            [(0, 3), (3, 9)],
+        )
+
+
+class SplitByHeadingAndParagraphTests(unittest.TestCase):
+    def test_validates_chunk_size_even_when_no_paragraph_needs_splitting(self) -> None:
+        cases = (
+            ("", 0, ValueError),
+            ("", -1, ValueError),
+            ("ABCD", 10.0, TypeError),
+            ("A", True, TypeError),
+        )
+        for text, chunk_size, error in cases:
+            with self.subTest(text=text, chunk_size=chunk_size):
+                with self.assertRaises(error):
+                    split_by_heading_and_paragraph(
+                        text, [], chunk_size, is_markdown=True
+                    )
+
+    def test_oversized_paragraph_in_later_section_keeps_document_offsets(self) -> None:
+        text = "# 等待\n五秒。\n# 重试\nABCDEFGH"
+        sections = find_section_starts(text)
+
+        result = split_by_heading_and_paragraph(text, sections, 6, is_markdown=True)
+
+        self.assertEqual(
+            result,
+            [
+                (0, 5, "# 等待\n"),
+                (5, 9, "五秒。\n"),
+                (9, 14, "# 重试\n"),
+                (14, 20, "ABCDEF"),
+                (20, 22, "GH"),
+            ],
+        )
+
+    def test_merges_only_within_sections_even_when_the_document_fits(self) -> None:
+        text = "# 等待\n五秒。\n# 重试\n最多两次。"
+        sections = find_section_starts(text)
+
+        result = split_by_heading_and_paragraph(
+            text, sections, len(text), is_markdown=True
+        )
+
+        self.assertEqual(
+            result, [(0, 9, "# 等待\n五秒。\n"), (9, 19, "# 重试\n最多两次。")]
+        )
+
+    def test_plain_text_merges_the_tail_with_the_next_complete_paragraph(self) -> None:
+        text = "# 等待\nABCD\n\n\n甲\n\n乙乙"
+
+        result = split_by_heading_and_paragraph(text, [], 8, is_markdown=False)
+
+        self.assertEqual(
+            result, [(0, 8, "# 等待\nABC"), (8, 15, "D\n\n\n甲\n\n"), (15, 17, "乙乙")]
+        )
+
+    def test_markdown_without_headings_keeps_code_with_comments_together(self) -> None:
+        code = "```python\nx = 1\n\n# 注释\n```\n"
+        text = "说明\n" + code + "结束"
+
+        result = split_by_heading_and_paragraph(
+            text, find_section_starts(text), len(code), is_markdown=True
+        )
+
+        self.assertEqual([part for _, _, part in result], ["说明\n", code, "结束"])
+        self.assertEqual("".join(text[start:end] for start, end, _ in result), text)
+
+    def test_empty_document_returns_no_chunks(self) -> None:
+        self.assertEqual(
+            split_by_heading_and_paragraph("", [], 10, is_markdown=True), []
+        )
+
+
 class ChunkDocumentTests(unittest.TestCase):
+    def test_strategy_controls_whether_a_chunk_can_span_sections(self) -> None:
+        text = "# 请求处理\n## 重试\n认证失败立即停止。"
+        document = Document("requests.md", "请求处理", text, "requests.md")
+
+        fixed = chunk_document(document, "v1", len(text))
+        by_heading = chunk_document(
+            document, "v1", len(text), strategy="heading_and_paragraph"
+        )
+
+        self.assertEqual(
+            fixed, chunk_document(document, "v1", len(text), strategy="fixed")
+        )
+        self.assertEqual([chunk.text for chunk in fixed], [text])
+        self.assertEqual(
+            [(chunk.start, chunk.end, chunk.section) for chunk in by_heading],
+            [(0, 7, ("请求处理",)), (7, len(text), ("请求处理", "重试"))],
+        )
+        for chunk in by_heading:
+            self.assertEqual(chunk.text, text[chunk.start : chunk.end])
+
+    def test_same_range_has_distinct_chunk_ids_for_different_strategies(self) -> None:
+        document = Document("guide.txt", "指南", "# 等待\n# 重试", "docs/guide.txt")
+        (fixed,) = chunk_document(document, "v1", 10)
+        (by_heading,) = chunk_document(
+            document, "v1", 10, strategy="heading_and_paragraph"
+        )
+
+        self.assertNotEqual(fixed.chunk_id, by_heading.chunk_id)
+        self.assertEqual(replace(fixed, chunk_id=by_heading.chunk_id), by_heading)
+
+    def test_rejects_unknown_strategy(self) -> None:
+        document = Document("guide.md", "指南", "ABCD", "docs/guide.md")
+
+        with self.assertRaisesRegex(ValueError, "Invalid strategy"):
+            chunk_document(document, "v1", 10, strategy="unknown")
+
+    def test_heading_and_paragraph_defaults_to_zero_overlap(self) -> None:
+        document = Document("guide.md", "指南", "# 等待\n五秒。", "docs/guide.md")
+        strategy = "heading_and_paragraph"
+
+        chunks = chunk_document(document, "v1", 6, strategy=strategy)
+
+        self.assertEqual(
+            [(chunk.start, chunk.end) for chunk in chunks], [(0, 5), (5, 8)]
+        )
+        self.assertEqual(
+            chunks, chunk_document(document, "v1", 6, 0, strategy=strategy)
+        )
+
+    def test_heading_and_paragraph_rejects_invalid_overlap(self) -> None:
+        document = Document("guide.md", "指南", "ABCD", "docs/guide.md")
+        cases = (
+            (1, ValueError),
+            (-1, ValueError),
+            (0.0, TypeError),
+            (False, TypeError),
+        )
+        for overlap, error in cases:
+            with self.subTest(overlap=overlap):
+                with self.assertRaises(error):
+                    chunk_document(
+                        document, "v1", 10, overlap, strategy="heading_and_paragraph"
+                    )
+
     def test_returns_exact_slices_with_document_metadata(self) -> None:
         document = Document(
             doc_id="guide.md",

@@ -1,7 +1,6 @@
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
 
 from rag_knowledge_base.document import Document
 
@@ -19,17 +18,22 @@ class Chunk:
     section: tuple[str, ...] = ()
 
 
-def split_text(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
-    def check_int(value: Any) -> None:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise TypeError(f"Expected an integer, got {type(value)}")
-        if value < 0:
-            raise ValueError(f"Expected a non-negative integer, got {value}")
+def _validate_non_negative_int(value: object) -> None:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"Expected an integer, got {type(value)}")
+    if value < 0:
+        raise ValueError(f"Expected a non-negative integer, got {value}")
 
-    check_int(chunk_size)
+
+def _validate_chunk_size(chunk_size: int) -> None:
+    _validate_non_negative_int(chunk_size)
     if chunk_size == 0:
         raise ValueError("Chunk size must be positive")
-    check_int(overlap)
+
+
+def split_text(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
+    _validate_chunk_size(chunk_size)
+    _validate_non_negative_int(overlap)
     if overlap >= chunk_size:
         raise ValueError(
             f"Overlap must be less than chunk size, got {overlap} >= {chunk_size}"
@@ -51,15 +55,24 @@ def chunk_document(
     document: Document,
     document_version: str,
     chunk_size: int,
-    overlap: int,
+    overlap: int = 0,
+    *,
+    strategy: str = "fixed",
 ) -> list[Chunk]:
     chunks = []
-    splited_text = split_text(document.text, chunk_size, overlap)
-    sections = (
-        find_section_starts(document.text)
-        if document.source.lower().endswith(".md")
-        else []
-    )
+    is_markdown = document.source.lower().endswith(".md")
+    sections = find_section_starts(document.text) if is_markdown else []
+    if strategy == "fixed":
+        splited_text = split_text(document.text, chunk_size, overlap)
+    elif strategy == "heading_and_paragraph":
+        _validate_non_negative_int(overlap)
+        if overlap != 0:
+            raise ValueError("Overlap must be zero for heading_and_paragraph")
+        splited_text = split_by_heading_and_paragraph(
+            document.text, sections, chunk_size, is_markdown=is_markdown
+        )
+    else:
+        raise ValueError(f"Invalid strategy: {strategy}")
     section_index: int = 0
     current_section: tuple[str, ...] = ()
     for start, end, text in splited_text:
@@ -73,6 +86,7 @@ def chunk_document(
             "overlap": overlap,
             "start": start,
             "end": end,
+            "strategy": strategy,
         }
         chunk = Chunk(
             chunk_id=json.dumps(chunk_id),
@@ -178,3 +192,57 @@ def build_paragraph_ranges(
     if paragraph_start < section_end:
         ranges.append((paragraph_start, section_end))
     return ranges
+
+
+def merge_paragraph_ranges(
+    paragraph_ranges: list[tuple[int, int]],
+    chunk_size: int,
+) -> list[tuple[int, int]]:
+    merged_ranges: list[tuple[int, int]] = []
+    if paragraph_ranges:
+        chunk_start, chunk_end = paragraph_ranges[0]
+        for start, end in paragraph_ranges[1:]:
+            if chunk_end == start and end - chunk_start <= chunk_size:
+                chunk_end = end
+            else:
+                merged_ranges.append((chunk_start, chunk_end))
+                chunk_start, chunk_end = start, end
+        merged_ranges.append((chunk_start, chunk_end))
+    return merged_ranges
+
+
+def split_oversized_ranges(
+    text: str,
+    paragraph_ranges: list[tuple[int, int]],
+    chunk_size: int,
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+
+    for start, end in paragraph_ranges:
+        if end - start > chunk_size:
+            for split_start, split_end, _ in split_text(text[start:end], chunk_size, 0):
+                ranges.append((start + split_start, start + split_end))
+        else:
+            ranges.append((start, end))
+    return ranges
+
+
+def split_by_heading_and_paragraph(
+    text: str,
+    sections: list[tuple[int, tuple[str, ...]]],
+    chunk_size: int,
+    *,
+    is_markdown: bool,
+) -> list[tuple[int, int, str]]:
+    _validate_chunk_size(chunk_size)
+    section_ranges = build_section_ranges(len(text), sections)
+    result: list[tuple[int, int, str]] = []
+    for section_start, section_end in section_ranges:
+        paragraph_ranges = build_paragraph_ranges(
+            text, section_start, section_end, is_markdown=is_markdown
+        )
+        undersized_ranges = split_oversized_ranges(text, paragraph_ranges, chunk_size)
+        merged_ranges = merge_paragraph_ranges(undersized_ranges, chunk_size)
+        for start, end in merged_ranges:
+            result.append((start, end, text[start:end]))
+    return result
