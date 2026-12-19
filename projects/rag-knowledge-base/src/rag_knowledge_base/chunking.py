@@ -156,6 +156,7 @@ def build_paragraph_ranges(
     section_end: int,
     *,
     is_markdown: bool,
+    separate_headings: bool = True,
 ) -> list[tuple[int, int]]:
     """按标题行、正文段落和代码块划分章节，保留它们在原文中的位置。"""
     ranges: list[tuple[int, int]] = []
@@ -181,13 +182,14 @@ def build_paragraph_ranges(
             continue
 
         is_heading = is_markdown and re.match(r"^#{1,6} .+", line) is not None
-        starts_paragraph = pending_break or is_heading or is_code_marker
+        should_separate_heading = is_heading and separate_headings
+        starts_paragraph = pending_break or should_separate_heading or is_code_marker
         if starts_paragraph and paragraph_start < line_start:
             ranges.append((paragraph_start, line_start))
             paragraph_start = line_start
 
         in_code_block = is_code_marker
-        pending_break = is_heading
+        pending_break = should_separate_heading
 
     if paragraph_start < section_end:
         ranges.append((paragraph_start, section_end))
@@ -245,4 +247,71 @@ def split_by_heading_and_paragraph(
         merged_ranges = merge_paragraph_ranges(undersized_ranges, chunk_size)
         for start, end in merged_ranges:
             result.append((start, end, text[start:end]))
+    return result
+
+
+def build_sentence_ranges(
+    text: str,
+    paragraph_start: int,
+    paragraph_end: int,
+) -> list[tuple[int, int]]:
+    sentence_endings = "。！？"
+    ranges: list[tuple[int, int]] = []
+    sentence_start = paragraph_start
+    pending_break = False
+    for offset in range(paragraph_start, paragraph_end):
+        char = text[offset]
+        if char in sentence_endings:
+            pending_break = True
+            continue
+        if char.isspace():
+            continue
+        if pending_break:
+            ranges.append((sentence_start, offset))
+            sentence_start = offset
+            pending_break = False
+    if sentence_start < paragraph_end:
+        ranges.append((sentence_start, paragraph_end))
+    return ranges
+
+
+def split_oversized_paragraphs_by_sentence(
+    text: str,
+    paragraph_ranges: list[tuple[int, int]],
+    chunk_size: int,
+    *,
+    is_markdown: bool,
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    for start, end in paragraph_ranges:
+        if end - start > chunk_size:
+            is_code_block = is_markdown and text.startswith("```", start, end)
+            if is_code_block:
+                ranges.append((start, end))
+            else:
+                sentence_ranges = build_sentence_ranges(text, start, end)
+                ranges.extend(sentence_ranges)
+        else:
+            ranges.append((start, end))
+    return ranges
+
+
+def split_recursively(
+    text: str,
+    chunk_size: int,
+    *,
+    is_markdown: bool,
+) -> list[tuple[int, int, str]]:
+    _validate_chunk_size(chunk_size)
+    result: list[tuple[int, int, str]] = []
+    paragraph_ranges = build_paragraph_ranges(
+        text, 0, len(text), is_markdown=is_markdown, separate_headings=False
+    )
+    sentence_ranges = split_oversized_paragraphs_by_sentence(
+        text, paragraph_ranges, chunk_size, is_markdown=is_markdown
+    )
+    undersized_ranges = split_oversized_ranges(text, sentence_ranges, chunk_size)
+    merged_ranges = merge_paragraph_ranges(undersized_ranges, chunk_size)
+    for start, end in merged_ranges:
+        result.append((start, end, text[start:end]))
     return result

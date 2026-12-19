@@ -7,11 +7,14 @@ from rag_knowledge_base.chunking import (
     Chunk,
     build_paragraph_ranges,
     build_section_ranges,
+    build_sentence_ranges,
     chunk_document,
     find_section_starts,
     merge_paragraph_ranges,
     split_by_heading_and_paragraph,
+    split_oversized_paragraphs_by_sentence,
     split_oversized_ranges,
+    split_recursively,
     split_text,
 )
 from rag_knowledge_base.document import Document
@@ -139,16 +142,33 @@ class BuildSectionRangesTests(unittest.TestCase):
 
 
 class BuildParagraphRangesTests(unittest.TestCase):
-    def test_course_example_separates_the_heading_and_two_paragraphs(self) -> None:
+    def test_course_example_with_and_without_a_separate_heading(self) -> None:
         text = (
             "## 重试规则\n"
             "只读查询首次尝试失败后，最多再试两次。认证失败立即停止。\n\n"
             "写入资料的操作不按这条规则自动重试。"
         )
 
-        ranges = build_paragraph_ranges(text, 0, len(text), is_markdown=True)
+        default_ranges = build_paragraph_ranges(text, 0, len(text), is_markdown=True)
+        grouped_ranges = build_paragraph_ranges(
+            text, 0, len(text), is_markdown=True, separate_headings=False
+        )
 
-        self.assertEqual(ranges, [(0, 8), (8, 38), (38, 56)])
+        self.assertEqual(default_ranges, [(0, 8), (8, 38), (38, 56)])
+        self.assertEqual(grouped_ranges, [(0, 38), (38, 56)])
+
+    def test_disabling_heading_separation_keeps_code_blocks_intact(self) -> None:
+        code = "```python\nx = 1\n\n# 注释\n```\n"
+        text = "前言\n## 示例\n说明\n" + code + "结束"
+
+        ranges = build_paragraph_ranges(
+            text, 0, len(text), is_markdown=True, separate_headings=False
+        )
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["前言\n## 示例\n说明\n", code, "结束"],
+        )
 
     def test_uses_document_offsets_and_stops_at_the_section_end(self) -> None:
         text = "前言\n# 等待\n\n第一行。\n第二行。\n\n\n第三行。\n# 重试"
@@ -196,6 +216,96 @@ class BuildParagraphRangesTests(unittest.TestCase):
 
     def test_empty_section_returns_no_ranges(self) -> None:
         self.assertEqual(build_paragraph_ranges("", 0, 0, is_markdown=True), [])
+
+
+class BuildSentenceRangesTests(unittest.TestCase):
+    def test_course_example_preserves_the_first_character_after_a_full_stop(
+        self,
+    ) -> None:
+        text = (
+            "## 重试规则\n只读查询首次尝试失败后，最多再试两次。认证失败立即停止。\n\n"
+        )
+
+        ranges = build_sentence_ranges(text, 0, len(text))
+
+        self.assertEqual(ranges, [(0, 27), (27, 38)])
+        start, end = ranges[1]
+        self.assertEqual(text[start:end], "认证失败立即停止。\n\n")
+
+    def test_uses_document_offsets_and_stops_at_the_paragraph_end(self) -> None:
+        text = "前言\n\n甲。乙！\n\n下一段"
+
+        ranges = build_sentence_ranges(text, 4, 10)
+
+        self.assertEqual(ranges, [(4, 6), (6, 10)])
+
+    def test_keeps_consecutive_endings_and_whitespace_with_the_sentence(self) -> None:
+        text = "甲！ \t乙！？\n丙？丁"
+
+        ranges = build_sentence_ranges(text, 0, len(text))
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["甲！ \t", "乙！？\n", "丙？", "丁"],
+        )
+
+    def test_empty_range_and_text_without_sentence_endings(self) -> None:
+        text = "甲，乙、丙"
+
+        self.assertEqual(build_sentence_ranges(text, 2, 2), [])
+        self.assertEqual(build_sentence_ranges(text, 0, len(text)), [(0, len(text))])
+
+
+class SplitOversizedParagraphsBySentenceTests(unittest.TestCase):
+    def test_course_example_splits_only_the_oversized_paragraph(self) -> None:
+        text = (
+            "## 重试规则\n"
+            "只读查询首次尝试失败后，最多再试两次。认证失败立即停止。\n\n"
+            "写入资料的操作不按这条规则自动重试。"
+        )
+        paragraphs = build_paragraph_ranges(
+            text, 0, len(text), is_markdown=True, separate_headings=False
+        )
+
+        ranges = split_oversized_paragraphs_by_sentence(
+            text, paragraphs, 31, is_markdown=True
+        )
+
+        self.assertEqual(ranges, [(0, 27), (27, 38), (38, 56)])
+
+    def test_keeps_a_paragraph_at_the_limit_and_an_oversized_sentence(self) -> None:
+        text = "甲。乙。\n\n丙。ABCDEFGH"
+
+        ranges = split_oversized_paragraphs_by_sentence(
+            text, [(0, 6), (6, 16)], 6, is_markdown=False
+        )
+
+        self.assertEqual(ranges, [(0, 6), (6, 8), (8, 16)])
+
+    def test_skips_markdown_code_but_splits_the_following_paragraph(self) -> None:
+        code = '```python\nmessage = "认证失败。立即停止。"\n```\n'
+        text = "说明\n" + code + "第一句。第二句。"
+        paragraphs = build_paragraph_ranges(
+            text, 0, len(text), is_markdown=True, separate_headings=False
+        )
+
+        ranges = split_oversized_paragraphs_by_sentence(
+            text, paragraphs, 6, is_markdown=True
+        )
+
+        self.assertEqual(
+            [text[start:end] for start, end in ranges],
+            ["说明\n", code, "第一句。", "第二句。"],
+        )
+
+    def test_backticks_in_plain_text_do_not_prevent_sentence_splitting(self) -> None:
+        text = "```甲。乙！"
+
+        ranges = split_oversized_paragraphs_by_sentence(
+            text, [(0, len(text))], 5, is_markdown=False
+        )
+
+        self.assertEqual(ranges, [(0, 5), (5, 7)])
 
 
 class MergeParagraphRangesTests(unittest.TestCase):
@@ -329,6 +439,67 @@ class SplitByHeadingAndParagraphTests(unittest.TestCase):
         self.assertEqual(
             split_by_heading_and_paragraph("", [], 10, is_markdown=True), []
         )
+
+
+class SplitRecursivelyTests(unittest.TestCase):
+    def test_course_example_keeps_the_heading_with_the_first_sentence(self) -> None:
+        text = (
+            "## 重试规则\n"
+            "只读查询首次尝试失败后，最多再试两次。认证失败立即停止。\n\n"
+            "写入资料的操作不按这条规则自动重试。"
+        )
+
+        result = split_recursively(text, 31, is_markdown=True)
+
+        self.assertEqual(
+            result,
+            [
+                (0, 27, "## 重试规则\n只读查询首次尝试失败后，最多再试两次。"),
+                (27, 56, "认证失败立即停止。\n\n写入资料的操作不按这条规则自动重试。"),
+            ],
+        )
+
+    def test_splits_only_the_oversized_sentence_by_character_count(self) -> None:
+        text = "甲。乙。\n\n丙。ABCDEFGH"
+
+        result = split_recursively(text, 6, is_markdown=False)
+
+        self.assertEqual(
+            result,
+            [
+                (0, 6, "甲。乙。\n\n"),
+                (6, 8, "丙。"),
+                (8, 14, "ABCDEF"),
+                (14, 16, "GH"),
+            ],
+        )
+
+    def test_keeps_a_short_document_with_multiple_headings_in_one_chunk(self) -> None:
+        text = "# 等待\n五秒。\n# 重试\n最多两次。"
+
+        result = split_recursively(text, 50, is_markdown=True)
+
+        self.assertEqual(result, [(0, len(text), text)])
+
+    def test_only_markdown_ignores_blank_lines_and_punctuation_inside_code(
+        self,
+    ) -> None:
+        text = "```\n甲。\n\n乙。\n```"
+
+        markdown = split_recursively(text, 9, is_markdown=True)
+        plain_text = split_recursively(text, 9, is_markdown=False)
+
+        self.assertEqual(markdown, [(0, 9, text[:9]), (9, len(text), text[9:])])
+        self.assertEqual(plain_text, [(0, 8, text[:8]), (8, len(text), text[8:])])
+
+    def test_empty_text_still_requires_a_positive_integer_chunk_size(self) -> None:
+        self.assertEqual(split_recursively("", 6, is_markdown=True), [])
+
+        cases = ((0, ValueError), (-1, ValueError), (6.0, TypeError), (True, TypeError))
+        for chunk_size, error in cases:
+            with self.subTest(chunk_size=chunk_size):
+                with self.assertRaises(error):
+                    split_recursively("", chunk_size, is_markdown=True)
 
 
 class ChunkDocumentTests(unittest.TestCase):
