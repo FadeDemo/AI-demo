@@ -59,7 +59,8 @@ def create_app(
     embedding_model: SentenceTransformer,
     *,
     chunk_size: int,
-    overlap: int,
+    overlap: int = 0,
+    strategy: str = "fixed",
     client: ModelClient,
     budgeter: Budgeter,
     reserved_output_tokens: int,
@@ -76,6 +77,7 @@ def create_app(
                 embedding_model,
                 chunk_size=chunk_size,
                 overlap=overlap,
+                strategy=strategy,
             )
         except DuplicateDocumentIdError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e

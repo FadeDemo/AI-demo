@@ -1,7 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -34,6 +34,73 @@ class PrepareCollectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.guide = Document("D1", "指南", "ABCDE", "guide.md")
         self.model = make_embedding_model()
+
+    def test_encodes_the_chunks_selected_by_each_strategy(self) -> None:
+        retry = Document(
+            "D1", "重试", "# 重试\n稍后重试。认证失败立即停止。", "retry.md"
+        )
+        wait = Document("D2", "等待", "最多等五秒。可以提前取消。", "wait.txt")
+        cases = (
+            ({}, [(retry, 0, 11), (retry, 11, 19), (wait, 0, 11), (wait, 11, 13)]),
+            (
+                {"strategy": "heading_and_paragraph"},
+                [
+                    (retry, 0, 5),
+                    (retry, 5, 16),
+                    (retry, 16, 19),
+                    (wait, 0, 11),
+                    (wait, 11, 13),
+                ],
+            ),
+            (
+                {"strategy": "recursive"},
+                [(retry, 0, 10), (retry, 10, 19), (wait, 0, 6), (wait, 6, 13)],
+            ),
+        )
+        for options, expected in cases:
+            with self.subTest(**options):
+                model = make_embedding_model()
+                result = prepare_collection(
+                    [retry, wait], "v1", model, chunk_size=11, **options
+                )
+
+                self.assertEqual(
+                    [(c.doc_id, c.start, c.end) for c in result.chunks],
+                    [(doc.doc_id, start, end) for doc, start, end in expected],
+                )
+                self.assertEqual(
+                    model.encode.call_args_list,
+                    [
+                        call(
+                            f"passage: {doc.title}\n{doc.text[start:end]}",
+                            normalize_embeddings=True,
+                        )
+                        for doc, start, end in expected
+                    ],
+                )
+                self.assertCountEqual(
+                    result.chunk_embeddings, [c.chunk_id for c in result.chunks]
+                )
+
+    def test_rejects_invalid_chunking_options_before_encoding(self) -> None:
+        cases = (
+            ("unknown", 0, "Invalid strategy"),
+            ("heading_and_paragraph", 1, "Overlap must be zero"),
+            ("recursive", 1, "Overlap must be zero"),
+        )
+        for strategy, overlap, reason in cases:
+            with self.subTest(strategy=strategy):
+                with self.assertRaisesRegex(ValueError, reason):
+                    prepare_collection(
+                        [self.guide],
+                        "v1",
+                        self.model,
+                        chunk_size=3,
+                        overlap=overlap,
+                        strategy=strategy,
+                    )
+                self.model.tokenizer.assert_not_called()
+                self.model.encode.assert_not_called()
 
     def test_prepares_versioned_chunks_and_their_vectors(self) -> None:
         note = Document("D2", "笔记", "FG", "note.md")
@@ -101,6 +168,43 @@ class CollectionStoreTests(unittest.TestCase):
         return self.store.ingest(
             documents, version, self.model, chunk_size=3, overlap=1
         )
+
+    def test_publishes_chunks_for_the_selected_strategy_and_overlap(self) -> None:
+        retry = Document(
+            "D1", "重试", "# 重试\n稍后重试。认证失败立即停止。", "retry.md"
+        )
+        cases = (
+            ({}, [(0, 11), (11, 19)]),
+            ({"overlap": 2}, [(0, 11), (9, 19)]),
+            ({"strategy": "heading_and_paragraph"}, [(0, 5), (5, 16), (16, 19)]),
+            ({"strategy": "recursive"}, [(0, 10), (10, 19)]),
+        )
+        for options, expected in cases:
+            with self.subTest(**options):
+                published = self.store.ingest(
+                    [retry], "v1", self.model, chunk_size=11, **options
+                )
+                self.assertIs(self.store.current, published)
+                self.assertEqual([(c.start, c.end) for c in published.chunks], expected)
+
+    def test_invalid_overlap_preserves_the_published_collection(self) -> None:
+        published = self.ingest([self.guide], "v1")
+        snapshot = deepcopy(published)
+        self.model.reset_mock()
+
+        with self.assertRaisesRegex(ValueError, "Overlap must be zero"):
+            self.store.ingest(
+                [self.note],
+                "v2",
+                self.model,
+                chunk_size=3,
+                overlap=1,
+                strategy="recursive",
+            )
+
+        self.model.encode.assert_not_called()
+        self.assertIs(self.store.current, published)
+        self.assertEqual(published, snapshot)
 
     def test_publishes_each_complete_batch_including_an_empty_batch(self) -> None:
         self.assertIsNone(self.store.current)
@@ -325,6 +429,34 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
         self.model.encode.assert_called_once_with(
             "query: 认证失败", normalize_embeddings=True
         )
+
+    def test_retrieval_reports_whether_the_code_block_is_partial(self) -> None:
+        opening = "```python\n"
+        tail = "print(42)\n```\n"
+        # 开头和 15 行赋值语句正好占满第一块的 100 个字符。
+        cases = (
+            (opening + tail, opening + tail, False),
+            (opening + "x = 1\n" * 15 + tail, tail, True),
+        )
+        for text, expected_text, partial in cases:
+            with self.subTest(partial=partial):
+                document = {
+                    "doc_id": "D1",
+                    "title": "示例",
+                    "source": "example.md",
+                    "text": text,
+                }
+                published = self.client.post("/ingest", json=[document])
+                self.assertEqual(published.status_code, 200)
+
+                response = self.client.post(
+                    "/retrieve", json={"question": "print", "method": "keyword", "k": 1}
+                )
+
+                self.assertEqual(response.status_code, 200)
+                chunk = response.json()["hits"][0]["chunk"]
+                self.assertEqual(chunk["text"], expected_text)
+                self.assertIs(chunk["has_partial_code_block"], partial)
 
     def test_invalid_queries_return_422_before_model_calls(self) -> None:
         published = self.client.post("/ingest", json=self.documents)

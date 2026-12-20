@@ -16,6 +16,7 @@ class Chunk:
     end: int
     text: str
     section: tuple[str, ...] = ()
+    has_partial_code_block: bool = False
 
 
 def _validate_non_negative_int(value: object) -> None:
@@ -29,6 +30,12 @@ def _validate_chunk_size(chunk_size: int) -> None:
     _validate_non_negative_int(chunk_size)
     if chunk_size == 0:
         raise ValueError("Chunk size must be positive")
+
+
+def _validate_zero_overlap(overlap: object, strategy: str) -> None:
+    _validate_non_negative_int(overlap)
+    if overlap != 0:
+        raise ValueError(f"Overlap must be zero for {strategy}")
 
 
 def split_text(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
@@ -62,14 +69,18 @@ def chunk_document(
     chunks = []
     is_markdown = document.source.lower().endswith(".md")
     sections = find_section_starts(document.text) if is_markdown else []
+    code_block_ranges = find_code_block_ranges(document.text) if is_markdown else []
     if strategy == "fixed":
         splited_text = split_text(document.text, chunk_size, overlap)
     elif strategy == "heading_and_paragraph":
-        _validate_non_negative_int(overlap)
-        if overlap != 0:
-            raise ValueError("Overlap must be zero for heading_and_paragraph")
+        _validate_zero_overlap(overlap, strategy)
         splited_text = split_by_heading_and_paragraph(
             document.text, sections, chunk_size, is_markdown=is_markdown
+        )
+    elif strategy == "recursive":
+        _validate_zero_overlap(overlap, strategy)
+        splited_text = split_recursively(
+            document.text, chunk_size, is_markdown=is_markdown
         )
     else:
         raise ValueError(f"Invalid strategy: {strategy}")
@@ -98,6 +109,9 @@ def chunk_document(
             end=end,
             text=text,
             section=current_section,
+            has_partial_code_block=contains_partial_code_block(
+                start, end, code_block_ranges
+            ),
         )
         chunks.append(chunk)
     return chunks
@@ -107,11 +121,17 @@ def prepare_chunks(
     documents: list[Document],
     document_version: str,
     chunk_size: int,
-    overlap: int,
+    overlap: int = 0,
+    *,
+    strategy: str = "fixed",
 ) -> list[Chunk]:
     chunks = []
     for document in documents:
-        chunks.extend(chunk_document(document, document_version, chunk_size, overlap))
+        chunks.extend(
+            chunk_document(
+                document, document_version, chunk_size, overlap, strategy=strategy
+            )
+        )
     return chunks
 
 
@@ -133,6 +153,37 @@ def find_section_starts(
             sections.append((offset, path))
         offset += len(line)
     return sections
+
+
+def find_code_block_ranges(
+    text: str,
+) -> list[tuple[int, int]]:
+    offset: int = 0
+    code_block_start: int | None = None
+    ranges: list[tuple[int, int]] = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("```"):
+            if code_block_start is None:
+                code_block_start = offset
+            else:
+                ranges.append((code_block_start, offset + len(line)))
+                code_block_start = None
+        offset += len(line)
+    return ranges
+
+
+def contains_partial_code_block(
+    start: int,
+    end: int,
+    code_block_ranges: list[tuple[int, int]],
+) -> bool:
+    for code_block_start, code_block_end in code_block_ranges:
+        if end <= code_block_start or start >= code_block_end:
+            continue
+        if start <= code_block_start and end >= code_block_end:
+            continue
+        return True
+    return False
 
 
 def build_section_ranges(

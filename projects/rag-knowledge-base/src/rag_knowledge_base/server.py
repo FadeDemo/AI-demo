@@ -42,6 +42,9 @@ def create_budgeter(model: str) -> Budgeter:
 
 def create_server_app() -> FastAPI:
     client_config = load_client_config()
+    strategy = os.getenv("RAG_CHUNK_STRATEGY", "fixed")
+    if strategy not in ["fixed", "recursive", "heading_and_paragraph"]:
+        raise ValueError(f"Invalid chunk strategy: {strategy}")
     store = CollectionStore()
     embedding_model = load_embedding_model()
     chunk_size = 128
@@ -56,6 +59,7 @@ def create_server_app() -> FastAPI:
         embedding_model,
         chunk_size=chunk_size,
         overlap=overlap,
+        strategy=strategy,
         client=client,
         budgeter=budgeter,
         reserved_output_tokens=reserved_output_tokens,

@@ -25,12 +25,13 @@ def prepare_collection(
     embedding_model: SentenceTransformer,
     *,
     chunk_size: int,
-    overlap: int,
+    overlap: int = 0,
+    strategy: str = "fixed",
 ) -> PreparedCollection:
     doc_ids = [doc.doc_id for doc in documents]
     if len(set(doc_ids)) != len(doc_ids):
         raise DuplicateDocumentIdError("同一批文档中的 doc_id 不能重复")
-    chunks = prepare_chunks(documents, version, chunk_size, overlap)
+    chunks = prepare_chunks(documents, version, chunk_size, overlap, strategy=strategy)
     chunk_embeddings = encode_chunks(embedding_model, chunks)
     return PreparedCollection(
         version=version,
@@ -51,10 +52,16 @@ class CollectionStore:
         embedding_model: SentenceTransformer,
         *,
         chunk_size: int,
-        overlap: int,
+        overlap: int = 0,
+        strategy: str = "fixed",
     ) -> PreparedCollection:
         prepared_collection = prepare_collection(
-            documents, version, embedding_model, chunk_size=chunk_size, overlap=overlap
+            documents,
+            version,
+            embedding_model,
+            chunk_size=chunk_size,
+            overlap=overlap,
+            strategy=strategy,
         )
         self.current = prepared_collection
         return prepared_collection

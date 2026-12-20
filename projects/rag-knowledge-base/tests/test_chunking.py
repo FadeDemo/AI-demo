@@ -9,8 +9,11 @@ from rag_knowledge_base.chunking import (
     build_section_ranges,
     build_sentence_ranges,
     chunk_document,
+    contains_partial_code_block,
+    find_code_block_ranges,
     find_section_starts,
     merge_paragraph_ranges,
+    prepare_chunks,
     split_by_heading_and_paragraph,
     split_oversized_paragraphs_by_sentence,
     split_oversized_ranges,
@@ -112,6 +115,54 @@ class FindSectionStartsTests(unittest.TestCase):
         for text in ("", "普通正文\n\n没有标题。"):
             with self.subTest(text=text):
                 self.assertEqual(find_section_starts(text), [])
+
+
+class FindCodeBlockRangesTests(unittest.TestCase):
+    def test_includes_closing_line_but_excludes_following_blank_line(self) -> None:
+        text = "说明\n```python\nprint(42)\n```\n\n结束"
+
+        self.assertEqual(find_code_block_ranges(text), [(3, 27)])
+
+    def test_multiple_blocks_preserve_comments_and_internal_blank_lines(self) -> None:
+        first = "```python\r\n# 注释\r\n\r\nx = 1\r\n```\r\n"
+        second = "```\r\n```"
+        for gap in ("", "说明\r\n"):
+            with self.subTest(gap=gap):
+                text = first + gap + second
+                ranges = find_code_block_ranges(text)
+
+                self.assertEqual(
+                    ranges, [(0, len(first)), (len(first) + len(gap), len(text))]
+                )
+
+    def test_returns_no_ranges_for_text_without_code_blocks(self) -> None:
+        for text in ("", "# 标题\n普通正文", "行内 ``` 标记\n正文中的 ``` 标记"):
+            with self.subTest(text=text):
+                self.assertEqual(find_code_block_ranges(text), [])
+
+
+class ContainsPartialCodeBlockTests(unittest.TestCase):
+    def test_detects_the_start_middle_and_end_of_a_code_block(self) -> None:
+        ranges = [(3, 27)]
+        for start, end in ((3, 13), (13, 23), (23, 30)):
+            with self.subTest(start=start, end=end):
+                self.assertTrue(contains_partial_code_block(start, end, ranges))
+
+    def test_ignores_complete_blocks_and_touching_boundaries(self) -> None:
+        ranges = [(3, 27)]
+        for start, end in ((0, 3), (27, 30), (3, 27), (0, 27), (3, 30), (0, 30)):
+            with self.subTest(start=start, end=end):
+                self.assertFalse(contains_partial_code_block(start, end, ranges))
+
+    def test_detects_partial_overlap_with_either_block(self) -> None:
+        ranges = [(3, 10), (15, 27)]
+        self.assertTrue(contains_partial_code_block(0, 20, ranges))
+        self.assertTrue(contains_partial_code_block(15, 20, ranges))
+        self.assertTrue(contains_partial_code_block(5, 9, ranges))
+        self.assertFalse(contains_partial_code_block(0, 30, ranges))
+
+    def test_returns_false_without_code_blocks(self) -> None:
+        self.assertFalse(contains_partial_code_block(0, 30, []))
 
 
 class BuildSectionRangesTests(unittest.TestCase):
@@ -523,15 +574,70 @@ class ChunkDocumentTests(unittest.TestCase):
         for chunk in by_heading:
             self.assertEqual(chunk.text, text[chunk.start : chunk.end])
 
+    def test_recursive_strategy_assigns_sections_by_chunk_start(self) -> None:
+        text = "# 请求处理\n## 重试\n稍后重试。认证失败立即停止。"
+        document = Document("requests.md", "请求处理", text, "requests.md")
+
+        chunks = chunk_document(document, "v1", 19, strategy="recursive")
+
+        self.assertEqual(
+            [(chunk.start, chunk.end, chunk.text, chunk.section) for chunk in chunks],
+            [
+                (0, 18, "# 请求处理\n## 重试\n稍后重试。", ("请求处理",)),
+                (18, 27, "认证失败立即停止。", ("请求处理", "重试")),
+            ],
+        )
+        self.assertEqual(
+            chunks, chunk_document(document, "v1", 19, 0, strategy="recursive")
+        )
+
+    def test_recursive_code_block_handling_depends_on_the_source_extension(
+        self,
+    ) -> None:
+        text = "```\n甲。\n\n乙。\n```"
+        for source, boundary, partial in (
+            ("guide.md", 9, True),
+            ("guide.txt", 8, False),
+        ):
+            with self.subTest(source=source):
+                document = Document(source, "指南", text, source)
+                chunks = chunk_document(document, "v1", 9, strategy="recursive")
+                self.assertEqual(
+                    [chunk.text for chunk in chunks], [text[:boundary], text[boundary:]]
+                )
+                for chunk in chunks:
+                    self.assertIs(chunk.has_partial_code_block, partial)
+
+    def test_marks_only_partial_code_blocks_across_strategies(self) -> None:
+        text = "说明\n```python\nprint(42)\n```\n\n结束"
+        document = Document("D1", "示例", text, "example.md")
+        cases = (
+            ("fixed", 10, [True, True, True]),
+            ("heading_and_paragraph", 10, [False, True, True, True]),
+            ("recursive", 10, [False, True, True, True]),
+            ("recursive", len(text), [False]),
+        )
+        for strategy, size, expected in cases:
+            with self.subTest(strategy=strategy, chunk_size=size):
+                chunks = chunk_document(document, "v1", size, strategy=strategy)
+
+                self.assertEqual([c.has_partial_code_block for c in chunks], expected)
+                for chunk in chunks:
+                    self.assertEqual(chunk.text, text[chunk.start : chunk.end])
+
     def test_same_range_has_distinct_chunk_ids_for_different_strategies(self) -> None:
         document = Document("guide.txt", "指南", "# 等待\n# 重试", "docs/guide.txt")
         (fixed,) = chunk_document(document, "v1", 10)
         (by_heading,) = chunk_document(
             document, "v1", 10, strategy="heading_and_paragraph"
         )
+        (recursive,) = chunk_document(document, "v1", 10, strategy="recursive")
 
-        self.assertNotEqual(fixed.chunk_id, by_heading.chunk_id)
+        self.assertEqual(
+            len({fixed.chunk_id, by_heading.chunk_id, recursive.chunk_id}), 3
+        )
         self.assertEqual(replace(fixed, chunk_id=by_heading.chunk_id), by_heading)
+        self.assertEqual(replace(fixed, chunk_id=recursive.chunk_id), recursive)
 
     def test_rejects_unknown_strategy(self) -> None:
         document = Document("guide.md", "指南", "ABCD", "docs/guide.md")
@@ -552,7 +658,7 @@ class ChunkDocumentTests(unittest.TestCase):
             chunks, chunk_document(document, "v1", 6, 0, strategy=strategy)
         )
 
-    def test_heading_and_paragraph_rejects_invalid_overlap(self) -> None:
+    def test_non_overlapping_strategies_reject_invalid_overlap(self) -> None:
         document = Document("guide.md", "指南", "ABCD", "docs/guide.md")
         cases = (
             (1, ValueError),
@@ -560,12 +666,11 @@ class ChunkDocumentTests(unittest.TestCase):
             (0.0, TypeError),
             (False, TypeError),
         )
-        for overlap, error in cases:
-            with self.subTest(overlap=overlap):
-                with self.assertRaises(error):
-                    chunk_document(
-                        document, "v1", 10, overlap, strategy="heading_and_paragraph"
-                    )
+        for strategy in ("heading_and_paragraph", "recursive"):
+            for overlap, error in cases:
+                with self.subTest(strategy=strategy, overlap=overlap):
+                    with self.assertRaises(error):
+                        chunk_document(document, "v1", 10, overlap, strategy=strategy)
 
     def test_returns_exact_slices_with_document_metadata(self) -> None:
         document = Document(
@@ -646,3 +751,30 @@ class ChunkDocumentTests(unittest.TestCase):
         self.assertEqual(chunk_document(document, "v1", 6, 2), [])
         with self.assertRaisesRegex(ValueError, "Overlap must be less than chunk size"):
             chunk_document(document, "v1", 6, 6)
+
+
+class PrepareChunksTests(unittest.TestCase):
+    def test_applies_the_selected_strategy_to_each_document_in_order(self) -> None:
+        markdown = Document(
+            "D1", "重试", "# 重试\n稍后重试。认证失败立即停止。", "retry.md"
+        )
+        plain_text = Document("D2", "等待", "最多等五秒。可以提前取消。", "wait.txt")
+
+        for strategy in ("fixed", "heading_and_paragraph", "recursive"):
+            with self.subTest(strategy=strategy):
+                chunks = prepare_chunks(
+                    [markdown, plain_text], "v2", 11, strategy=strategy
+                )
+
+                first = chunk_document(markdown, "v2", 11, 0, strategy=strategy)
+                second = chunk_document(plain_text, "v2", 11, 0, strategy=strategy)
+                self.assertEqual(chunks, first + second)
+
+    def test_defaults_to_fixed_chunks_and_accepts_positional_overlap(self) -> None:
+        documents = [Document("D1", "重试", "# 重试\n甲。乙。", "retry.md")]
+
+        default = prepare_chunks(documents, "v1", 8)
+        overlapping = prepare_chunks(documents, "v1", 8, 2)
+
+        self.assertEqual([(c.start, c.end) for c in default], [(0, 8), (8, 9)])
+        self.assertEqual([(c.start, c.end) for c in overlapping], [(0, 8), (6, 9)])

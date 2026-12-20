@@ -4,6 +4,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from dotenv import load_dotenv
+from fastapi.testclient import TestClient
 from llm_shared.config import ModelClientConfig
 from llm_shared.model_profiles import resolve_model_profile
 
@@ -107,6 +108,7 @@ class CreateServerAppTests(unittest.TestCase):
     def test_builds_knowledge_base_routes_with_configured_models(self) -> None:
         config = ModelClientConfig("test-key", "https://example.invalid", "test-model")
         with (
+            patch.dict(os.environ, clear=True),
             patch(
                 "rag_knowledge_base.server.load_client_config", return_value=config
             ) as load_config,
@@ -128,6 +130,7 @@ class CreateServerAppTests(unittest.TestCase):
             load_embedding.return_value,
             chunk_size=128,
             overlap=0,
+            strategy="fixed",
             client=client.return_value,
             budgeter=build_budgeter.return_value,
             reserved_output_tokens=4096,
@@ -136,3 +139,66 @@ class CreateServerAppTests(unittest.TestCase):
         self.assertEqual(set(paths), {"/ingest", "/retrieve", "/answer"})
         for operations in paths.values():
             self.assertIn("post", operations)
+
+    def test_retrieval_uses_chunk_strategy_from_dotenv_or_environment(self) -> None:
+        def load_test_dotenv(*, override: bool = False) -> bool:
+            return load_dotenv(
+                stream=StringIO("RAG_CHUNK_STRATEGY=heading_and_paragraph\n"),
+                override=override,
+            )
+
+        # 正文加上标题共 129 个字符，刚好超过服务的 128 字符上限。
+        last_sentence = "认证失败立即停止。"
+        body = "稍后重试。" * 23 + last_sentence
+        text = "# 重试\n" + body
+        doc = {"doc_id": "D1", "title": "重试", "source": "retry.md", "text": text}
+        query = {"question": "认证失败", "method": "keyword", "k": 1}
+        cases = (
+            ({}, body),
+            ({"RAG_CHUNK_STRATEGY": "fixed"}, text[:128]),
+            ({"RAG_CHUNK_STRATEGY": "recursive"}, last_sentence),
+        )
+        for environment, expected in cases:
+            with (
+                self.subTest(environment=environment),
+                patch.dict(os.environ, {**REQUIRED_ENV, **environment}, clear=True),
+                patch("rag_knowledge_base.server.load_dotenv", load_test_dotenv),
+                patch("rag_knowledge_base.server.load_embedding_model") as load_model,
+                patch("llm_shared.adapter.openai_client.OpenAIClient"),
+                patch("rag_knowledge_base.server.create_budgeter"),
+            ):
+                model = load_model.return_value
+                model.max_seq_length = 512
+                model.tokenizer.return_value = {"input_ids": [1, 2]}
+                model.get_embedding_dimension.return_value = 2
+                model.encode.return_value.tolist.return_value = [1.0, 0.0]
+
+                with TestClient(create_server_app()) as client:
+                    published = client.post("/ingest", json=[doc])
+                    self.assertEqual(published.status_code, 200)
+                    response = client.post("/retrieve", json=query)
+
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertEqual(result["version"], published.json()["version"])
+                chunk = result["hits"][0]["chunk"]
+                self.assertEqual(chunk["text"], expected)
+                self.assertEqual(text[chunk["start"] : chunk["end"]], expected)
+
+    def test_invalid_chunk_strategy_is_rejected_before_loading_models(self) -> None:
+        for strategy in ("", "unknown"):
+            with (
+                self.subTest(strategy=strategy),
+                patch.dict(
+                    os.environ,
+                    {**REQUIRED_ENV, "RAG_CHUNK_STRATEGY": strategy},
+                    clear=True,
+                ),
+                patch("rag_knowledge_base.server.load_dotenv"),
+                patch("rag_knowledge_base.server.load_embedding_model") as load_model,
+                patch("llm_shared.adapter.openai_client.OpenAIClient") as client,
+            ):
+                with self.assertRaisesRegex(ValueError, "Invalid chunk strategy"):
+                    create_server_app()
+                load_model.assert_not_called()
+                client.assert_not_called()
