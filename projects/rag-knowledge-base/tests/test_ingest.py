@@ -1,6 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
 import numpy as np
@@ -15,6 +16,7 @@ from rag_knowledge_base.ingest import (
     CollectionStore,
     DuplicateDocumentIdError,
     PreparedCollection,
+    compute_document_version,
     prepare_collection,
 )
 
@@ -28,6 +30,31 @@ def make_embedding_model() -> Mock:
     model.get_embedding_dimension.return_value = 2
     model.encode.return_value = np.array([1.0, 0.0])
     return model
+
+
+class ComputeDocumentVersionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.document = Document("D1", "请求处理", "最多再试两次。", "requests.md")
+
+    def test_version_is_stable_and_independent_of_document_id(self) -> None:
+        version = compute_document_version(self.document)
+        other = replace(self.document, doc_id="D2")
+
+        self.assertIsInstance(version, str)
+        self.assertEqual(compute_document_version(replace(self.document)), version)
+        self.assertEqual(compute_document_version(other), version)
+
+    def test_version_changes_with_title_text_or_source(self) -> None:
+        version = compute_document_version(self.document)
+        for change in (
+            {"title": "请求重试"},
+            {"text": "最多再试一次。"},
+            {"text": self.document.text + "\n"},
+            {"source": "requests.txt"},
+        ):
+            with self.subTest(**change):
+                updated = replace(self.document, **change)
+                self.assertNotEqual(compute_document_version(updated), version)
 
 
 class PrepareCollectionTests(unittest.TestCase):
@@ -116,6 +143,7 @@ class PrepareCollectionTests(unittest.TestCase):
 
         self.assertEqual(result.version, "v2")
         self.assertEqual(result.document_count, 2)
+        self.assertEqual(result.documents_by_id, {"D1": self.guide, "D2": note})
         self.assertEqual(
             [(c.doc_id, c.document_version, c.text) for c in result.chunks],
             [("D1", "v2", "ABC"), ("D1", "v2", "CDE"), ("D2", "v2", "FG")],
@@ -130,6 +158,23 @@ class PrepareCollectionTests(unittest.TestCase):
             },
         )
 
+    def test_keeps_independent_copies_including_empty_documents(self) -> None:
+        empty = Document("D2", "笔记", "", "note.md")
+        expected = deepcopy({"D1": self.guide, "D2": empty})
+
+        result = prepare_collection(
+            [self.guide, empty], "v1", self.model, chunk_size=10
+        )
+        self.guide.text = "修改后的内容"
+        empty.title = "修改后的标题"
+
+        self.assertEqual(result.documents_by_id, expected)
+        self.assertEqual(result.document_count, 2)
+        (chunk,) = result.chunks
+        self.assertEqual((chunk.doc_id, chunk.text), ("D1", expected["D1"].text))
+        self.assertEqual(set(result.chunk_embeddings), {chunk.chunk_id})
+        self.model.encode.assert_called_once()
+
     def test_rejects_duplicate_ids_before_chunking_or_encoding(self) -> None:
         duplicate = Document("D1", "笔记", "FG", "note.md")
         with patch("rag_knowledge_base.ingest.prepare_chunks") as split:
@@ -143,7 +188,8 @@ class PrepareCollectionTests(unittest.TestCase):
     def test_prepares_empty_collection_without_encoding(self) -> None:
         result = prepare_collection([], "v2", self.model, chunk_size=3, overlap=1)
 
-        self.assertEqual(result, PreparedCollection("v2", 0, [], {}))
+        self.assertEqual(result, PreparedCollection("v2", {}, [], {}))
+        self.assertEqual(result.document_count, 0)
         self.model.encode.assert_not_called()
 
     def test_propagates_encoding_failure_after_first_chunk(self) -> None:
@@ -221,7 +267,8 @@ class CollectionStoreTests(unittest.TestCase):
 
         empty = self.ingest([], "v3")
         self.assertIs(self.store.current, empty)
-        self.assertEqual(empty, PreparedCollection("v3", 0, [], {}))
+        self.assertEqual(empty, PreparedCollection("v3", {}, [], {}))
+        self.assertEqual(empty.document_count, 0)
 
     def test_duplicate_ids_preserve_the_published_collection(self) -> None:
         published = self.ingest([self.guide], "v1")
@@ -271,8 +318,11 @@ class IngestRouteTests(unittest.TestCase):
             for documents, expected_chunks in (
                 ([guide], [("D1", "ABC")]),
                 ([guide, note], [("D1", "ABC"), ("D2", "DEF"), ("D2", "FGH")]),
+                ([guide, {**note, "text": ""}], [("D1", "ABC")]),
             ):
-                with self.subTest(document_count=len(documents)):
+                with self.subTest(
+                    document_count=len(documents), chunk_count=len(expected_chunks)
+                ):
                     response = client.post("/ingest", json=documents)
 
                     self.assertEqual(response.status_code, 200)
@@ -280,6 +330,10 @@ class IngestRouteTests(unittest.TestCase):
                     self.assertIsNotNone(published)
                     self.assertTrue(published.version)
                     self.assertNotEqual(published.version, previous_version)
+                    self.assertEqual(
+                        published.documents_by_id,
+                        {doc["doc_id"]: Document(**doc) for doc in documents},
+                    )
                     self.assertEqual(
                         [(chunk.doc_id, chunk.text) for chunk in published.chunks],
                         expected_chunks,
