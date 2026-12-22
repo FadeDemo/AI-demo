@@ -1,5 +1,6 @@
 import json
 import unittest
+from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import replace
 from unittest.mock import Mock, call, patch
@@ -11,11 +12,15 @@ from llm_shared.client import ModelClient
 from llm_shared.model import ModelResponse, ModelResponseEndReason
 
 from rag_knowledge_base.api import create_app
+from rag_knowledge_base.chunking import Chunk, chunk_document
 from rag_knowledge_base.document import Document
 from rag_knowledge_base.ingest import (
+    ChunkingConfig,
     CollectionStore,
     DuplicateDocumentIdError,
     PreparedCollection,
+    can_reuse_document,
+    collect_reusable_chunks,
     compute_document_version,
     prepare_collection,
 )
@@ -55,6 +60,121 @@ class ComputeDocumentVersionTests(unittest.TestCase):
             with self.subTest(**change):
                 updated = replace(self.document, **change)
                 self.assertNotEqual(compute_document_version(updated), version)
+
+
+class CanReuseDocumentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.requests = Document("D1", "请求处理", "最多再试两次。", "requests.md")
+        self.cache = Document("D2", "查询缓存", "过期后重新检索。", "cache.md")
+        self.config = ChunkingConfig(100, 0, "fixed")
+        self.current = prepare_collection(
+            [self.requests, self.cache], "s1", make_embedding_model(), chunk_size=100
+        )
+
+    def test_cannot_reuse_without_a_snapshot(self) -> None:
+        self.assertIs(can_reuse_document(self.requests, None, self.config), False)
+
+    def test_unchanged_documents_can_be_reused_across_snapshot_versions(self) -> None:
+        for document in (self.requests, self.cache):
+            with self.subTest(doc_id=document.doc_id):
+                self.assertIs(
+                    can_reuse_document(document, self.current, self.config), True
+                )
+
+        later = replace(self.current, version="s2")
+        self.assertIs(can_reuse_document(self.requests, later, self.config), True)
+
+    def test_identical_content_with_a_new_id_cannot_be_reused(self) -> None:
+        new_document = replace(self.requests, doc_id="D3")
+        self.assertIs(
+            can_reuse_document(new_document, self.current, self.config), False
+        )
+
+    def test_changed_text_title_or_source_prevents_reuse(self) -> None:
+        for change in (
+            {"text": "最多再试一次。"},
+            {"title": "请求重试"},
+            {"source": "requests.txt"},
+        ):
+            with self.subTest(**change):
+                updated = replace(self.requests, **change)
+                self.assertIs(
+                    can_reuse_document(updated, self.current, self.config), False
+                )
+
+    def test_changed_chunking_config_prevents_reuse(self) -> None:
+        for change in ({"chunk_size": 50}, {"overlap": 1}, {"strategy": "recursive"}):
+            with self.subTest(**change):
+                config = replace(self.config, **change)
+                self.assertIs(
+                    can_reuse_document(self.requests, self.current, config), False
+                )
+
+
+class CollectReusableChunksTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.documents = {
+            "D1": Document("D1", "请求处理", "最多再试两次。", "requests.md"),
+            "D2": Document("D2", "查询缓存", "过期后重新检索。", "cache.md"),
+            "D3": Document("D3", "空文档", "", "empty.md"),
+        }
+        self.current = prepare_collection(
+            list(self.documents.values()), "s1", make_embedding_model(), chunk_size=4
+        )
+        self.config = self.current.chunking_config
+
+    def test_groups_chunks_in_one_pass_and_keeps_empty_documents(self) -> None:
+        class CountingChunks(list[Chunk]):
+            passes = 0
+
+            def __iter__(self) -> Iterator[Chunk]:
+                self.passes += 1
+                return super().__iter__()
+
+        chunks = CountingChunks(self.current.chunks)
+        current = replace(self.current, chunks=chunks)
+        expected = {"D1": chunks[:2], "D2": chunks[2:], "D3": []}
+
+        result = collect_reusable_chunks(self.documents, current, self.config)
+
+        self.assertEqual(chunks.passes, 1)
+        self.assertEqual(result, expected)
+
+    def test_only_groups_unchanged_documents_in_the_new_batch(self) -> None:
+        before = deepcopy(self.current)
+        documents = {
+            "D1": replace(self.documents["D1"], text="最多再试一次。"),
+            "D2": self.documents["D2"],
+            "D4": replace(self.documents["D2"], doc_id="D4"),
+        }
+
+        result = collect_reusable_chunks(documents, self.current, self.config)
+
+        self.assertEqual(result, {"D2": before.chunks[2:]})
+        self.assertEqual(self.current, before)
+
+    def test_omitted_documents_leave_no_chunks(self) -> None:
+        documents = {"D1": self.documents["D1"]}
+        result = collect_reusable_chunks(documents, self.current, self.config)
+        self.assertEqual(result, {"D1": self.current.chunks[:2]})
+
+    def test_returns_no_groups_when_nothing_can_be_reused(self) -> None:
+        changed = {
+            key: replace(doc, text=doc.text + "更新")
+            for key, doc in self.documents.items()
+        }
+        new_config = replace(self.config, chunk_size=5)
+        cases = (
+            ("first ingest", self.documents, None, self.config),
+            ("empty batch", {}, self.current, self.config),
+            ("all changed", changed, self.current, self.config),
+            ("new config", self.documents, self.current, new_config),
+        )
+        for case, documents, current, config in cases:
+            with self.subTest(case=case):
+                self.assertEqual(
+                    collect_reusable_chunks(documents, current, config), {}
+                )
 
 
 class PrepareCollectionTests(unittest.TestCase):
@@ -144,9 +264,15 @@ class PrepareCollectionTests(unittest.TestCase):
         self.assertEqual(result.version, "v2")
         self.assertEqual(result.document_count, 2)
         self.assertEqual(result.documents_by_id, {"D1": self.guide, "D2": note})
+        guide_version = compute_document_version(self.guide)
+        note_version = compute_document_version(note)
         self.assertEqual(
             [(c.doc_id, c.document_version, c.text) for c in result.chunks],
-            [("D1", "v2", "ABC"), ("D1", "v2", "CDE"), ("D2", "v2", "FG")],
+            [
+                ("D1", guide_version, "ABC"),
+                ("D1", guide_version, "CDE"),
+                ("D2", note_version, "FG"),
+            ],
         )
         first, second, third = result.chunks
         self.assertEqual(
@@ -177,7 +303,7 @@ class PrepareCollectionTests(unittest.TestCase):
 
     def test_rejects_duplicate_ids_before_chunking_or_encoding(self) -> None:
         duplicate = Document("D1", "笔记", "FG", "note.md")
-        with patch("rag_knowledge_base.ingest.prepare_chunks") as split:
+        with patch("rag_knowledge_base.ingest.chunk_document") as split:
             with self.assertRaises(DuplicateDocumentIdError):
                 prepare_collection(
                     [self.guide, duplicate], "v2", self.model, chunk_size=3, overlap=1
@@ -188,7 +314,8 @@ class PrepareCollectionTests(unittest.TestCase):
     def test_prepares_empty_collection_without_encoding(self) -> None:
         result = prepare_collection([], "v2", self.model, chunk_size=3, overlap=1)
 
-        self.assertEqual(result, PreparedCollection("v2", {}, [], {}))
+        config = ChunkingConfig(3, 1, "fixed")
+        self.assertEqual(result, PreparedCollection("v2", {}, [], {}, config))
         self.assertEqual(result.document_count, 0)
         self.model.encode.assert_not_called()
 
@@ -201,6 +328,126 @@ class PrepareCollectionTests(unittest.TestCase):
 
         self.assertIs(caught.exception, failure)
         self.assertEqual(self.model.encode.call_count, 2)
+
+
+class PrepareCollectionReuseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.requests = Document("D1", "请求处理", "最多再试两次。", "requests.md")
+        self.cache = Document("D2", "查询缓存", "过期后重新检索。", "cache.md")
+        self.empty = Document("D3", "空文档", "", "empty.md")
+        self.documents = [self.requests, self.cache, self.empty]
+        self.model = make_embedding_model()
+        self.model.encode.side_effect = [
+            np.array([1.0, 0.0]),
+            np.array([0.0, 1.0]),
+            np.array([-1.0, 0.0]),
+            np.array([0.0, -1.0]),
+        ]
+        self.current = prepare_collection(
+            self.documents, "s1", self.model, chunk_size=4
+        )
+        self.model.encode.reset_mock(side_effect=True)
+
+    def test_replay_skips_chunking_and_encoding_even_for_empty_documents(self) -> None:
+        before = deepcopy(self.current)
+        with patch("rag_knowledge_base.ingest.chunk_document") as split:
+            result = prepare_collection(
+                self.documents, "s2", self.model, chunk_size=4, current=self.current
+            )
+
+        split.assert_not_called()
+        self.model.encode.assert_not_called()
+        self.assertEqual(result, replace(before, version="s2"))
+        self.assertEqual(self.current, before)
+
+    def test_only_rebuilds_changed_document_and_preserves_batch_order(self) -> None:
+        before = deepcopy(self.current)
+        updated = replace(self.requests, text="最多再试一次。")
+        self.model.encode.side_effect = [np.array([1.0, 0.0]), np.array([0.6, 0.8])]
+        with patch(
+            "rag_knowledge_base.ingest.chunk_document", wraps=chunk_document
+        ) as split:
+            result = prepare_collection(
+                [self.cache, updated],
+                "s2",
+                self.model,
+                chunk_size=4,
+                current=self.current,
+            )
+
+        self.assertEqual([c.args[0] for c in split.call_args_list], [updated])
+        self.assertEqual(
+            self.model.encode.call_args_list,
+            [
+                call("passage: 请求处理\n最多再试", normalize_embeddings=True),
+                call("passage: 请求处理\n一次。", normalize_embeddings=True),
+            ],
+        )
+        self.assertEqual(result.documents_by_id, {"D2": self.cache, "D1": updated})
+        first, second = chunk_document(updated, compute_document_version(updated), 4)
+        self.assertEqual(result.chunks, before.chunks[2:] + [first, second])
+        self.assertEqual(
+            result.chunk_embeddings,
+            {
+                before.chunks[2].chunk_id: [-1.0, 0.0],
+                before.chunks[3].chunk_id: [0.0, -1.0],
+                first.chunk_id: [1.0, 0.0],
+                second.chunk_id: [0.6, 0.8],
+            },
+        )
+        self.assertEqual(self.current, before)
+
+    def test_adds_new_document_and_excludes_omitted_chunks_and_vectors(self) -> None:
+        new = Document("D4", "日志", "记录耗时", "logs.md")
+        result = prepare_collection(
+            [self.cache, new], "s2", self.model, chunk_size=4, current=self.current
+        )
+
+        self.model.encode.assert_called_once_with(
+            "passage: 日志\n记录耗时", normalize_embeddings=True
+        )
+        self.assertEqual([c.doc_id for c in result.chunks], ["D2", "D2", "D4"])
+        self.assertCountEqual(
+            result.chunk_embeddings, [c.chunk_id for c in result.chunks]
+        )
+
+    def test_new_chunk_size_rebuilds_all_documents(self) -> None:
+        result = prepare_collection(
+            [self.requests, self.cache],
+            "s2",
+            self.model,
+            chunk_size=8,
+            current=self.current,
+        )
+
+        self.assertEqual(
+            [c.text for c in result.chunks], [self.requests.text, self.cache.text]
+        )
+        self.assertEqual(self.model.encode.call_count, 2)
+        self.assertCountEqual(
+            result.chunk_embeddings, [c.chunk_id for c in result.chunks]
+        )
+
+    def test_encoding_failure_after_reuse_leaves_current_snapshot_intact(self) -> None:
+        before = deepcopy(self.current)
+        updated = replace(self.requests, text="最多再试一次。")
+        failure = RuntimeError("encoding failed")
+        self.model.encode.side_effect = [np.array([1.0, 0.0]), failure]
+
+        with self.assertRaises(RuntimeError) as caught:
+            prepare_collection(
+                [self.cache, updated],
+                "s2",
+                self.model,
+                chunk_size=4,
+                current=self.current,
+            )
+
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(
+            self.model.encode.call_args.args[0], "passage: 请求处理\n一次。"
+        )
+        self.assertEqual(self.current, before)
 
 
 class CollectionStoreTests(unittest.TestCase):
@@ -231,6 +478,14 @@ class CollectionStoreTests(unittest.TestCase):
                     [retry], "v1", self.model, chunk_size=11, **options
                 )
                 self.assertIs(self.store.current, published)
+                self.assertEqual(
+                    published.chunking_config,
+                    ChunkingConfig(
+                        chunk_size=11,
+                        overlap=options.get("overlap", 0),
+                        strategy=options.get("strategy", "fixed"),
+                    ),
+                )
                 self.assertEqual([(c.start, c.end) for c in published.chunks], expected)
 
     def test_invalid_overlap_preserves_the_published_collection(self) -> None:
@@ -265,10 +520,14 @@ class CollectionStoreTests(unittest.TestCase):
         self.assertEqual([(c.doc_id, c.text) for c in second.chunks], [("D1", "XYZ")])
         self.assertEqual(set(second.chunk_embeddings), {second.chunks[0].chunk_id})
 
-        empty = self.ingest([], "v3")
+        empty = self.store.ingest(
+            [], "v3", self.model, chunk_size=7, strategy="recursive"
+        )
         self.assertIs(self.store.current, empty)
-        self.assertEqual(empty, PreparedCollection("v3", {}, [], {}))
+        config = ChunkingConfig(7, 0, "recursive")
+        self.assertEqual(empty, PreparedCollection("v3", {}, [], {}, config))
         self.assertEqual(empty.document_count, 0)
+        self.assertEqual(second.chunking_config, ChunkingConfig(3, 1, "fixed"))
 
     def test_duplicate_ids_preserve_the_published_collection(self) -> None:
         published = self.ingest([self.guide], "v1")
@@ -476,13 +735,40 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
                     self.assertEqual(chunk["doc_id"], doc["doc_id"])
                     self.assertEqual(chunk["source"], doc["source"])
                     self.assertEqual(chunk["text"], doc["text"])
-                    self.assertEqual(chunk["document_version"], version)
+                    self.assertEqual(
+                        chunk["document_version"],
+                        compute_document_version(Document(**doc)),
+                    )
                     self.assertAlmostEqual(hit["score"], score)
                 if method == "keyword":
                     self.assertEqual(self.model.mock_calls, [])
         self.model.encode.assert_called_once_with(
             "query: 认证失败", normalize_embeddings=True
         )
+
+    def test_only_changed_documents_get_new_versions_and_chunk_ids(self) -> None:
+        requests, cache, _ = self.documents
+        query = {"question": "查询", "method": "keyword", "k": 2}
+        snapshots = []
+        for text in ("只读查询最多再试两次。", "只读查询最多再试一次。"):
+            documents = [{**requests, "text": text}, cache]
+            published = self.client.post("/ingest", json=documents)
+            self.assertEqual(published.status_code, 200)
+
+            response = self.client.post("/retrieve", json=query)
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual(result["version"], published.json()["version"])
+            chunks = {hit["chunk"]["doc_id"]: hit["chunk"] for hit in result["hits"]}
+            self.assertEqual(set(chunks), {"D1", "D2"})
+            self.assertEqual(chunks["D1"]["text"], text)
+            snapshots.append((result["version"], chunks))
+
+        (first_version, before), (second_version, after) = snapshots
+        self.assertNotEqual(first_version, second_version)
+        for field in ("document_version", "chunk_id"):
+            self.assertNotEqual(before["D1"][field], after["D1"][field])
+            self.assertEqual(before["D2"][field], after["D2"][field])
 
     def test_retrieval_reports_whether_the_code_block_is_partial(self) -> None:
         opening = "```python\n"
@@ -571,7 +857,9 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
                 self.assertEqual(evidence_id, "E1")
                 for field in ("doc_id", "source", "text"):
                     self.assertEqual(chunk[field], doc[field])
-                self.assertEqual(chunk["document_version"], published.json()["version"])
+                self.assertEqual(
+                    chunk["document_version"], compute_document_version(Document(**doc))
+                )
 
                 self.generator.send.assert_called_once()
                 (request,) = self.generator.send.call_args.args

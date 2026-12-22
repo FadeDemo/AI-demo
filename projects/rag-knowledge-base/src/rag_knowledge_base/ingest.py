@@ -4,9 +4,16 @@ from hashlib import sha256
 
 from sentence_transformers import SentenceTransformer
 
-from rag_knowledge_base.chunking import Chunk, prepare_chunks
+from rag_knowledge_base.chunking import Chunk, chunk_document
 from rag_knowledge_base.document import Document
 from rag_knowledge_base.embedding import encode_chunks
+
+
+@dataclass(frozen=True)
+class ChunkingConfig:
+    chunk_size: int
+    overlap: int
+    strategy: str
 
 
 @dataclass
@@ -15,6 +22,7 @@ class PreparedCollection:
     documents_by_id: dict[str, Document]
     chunks: list[Chunk]
     chunk_embeddings: dict[str, list[float]]
+    chunking_config: ChunkingConfig
 
     @property
     def document_count(self) -> int:
@@ -37,6 +45,38 @@ def compute_document_version(document: Document) -> str:
     ).hexdigest()
 
 
+def can_reuse_document(
+    document: Document,
+    current: PreparedCollection | None,
+    chunking_config: ChunkingConfig,
+) -> bool:
+    if current is None:
+        return False
+    if current.chunking_config != chunking_config:
+        return False
+    old_document = current.documents_by_id.get(document.doc_id)
+    if old_document is None:
+        return False
+    return compute_document_version(old_document) == compute_document_version(document)
+
+
+def collect_reusable_chunks(
+    documents_by_id: dict[str, Document],
+    current: PreparedCollection | None,
+    chunking_config: ChunkingConfig,
+) -> dict[str, list[Chunk]]:
+    if current is None:
+        return {}
+    reusable_chunks: dict[str, list[Chunk]] = {}
+    for document in documents_by_id.values():
+        if can_reuse_document(document, current, chunking_config):
+            reusable_chunks[document.doc_id] = []
+    for chunk in current.chunks:
+        if chunk.doc_id in reusable_chunks:
+            reusable_chunks[chunk.doc_id].append(chunk)
+    return reusable_chunks
+
+
 def prepare_collection(
     documents: list[Document],
     version: str,
@@ -45,18 +85,46 @@ def prepare_collection(
     chunk_size: int,
     overlap: int = 0,
     strategy: str = "fixed",
+    current: PreparedCollection | None = None,
 ) -> PreparedCollection:
     doc_ids = [doc.doc_id for doc in documents]
     if len(set(doc_ids)) != len(doc_ids):
         raise DuplicateDocumentIdError("同一批文档中的 doc_id 不能重复")
     documents_by_id = {doc.doc_id: replace(doc) for doc in documents}
-    chunks = prepare_chunks(documents, version, chunk_size, overlap, strategy=strategy)
-    chunk_embeddings = encode_chunks(embedding_model, chunks)
+    chunking_config = ChunkingConfig(
+        chunk_size=chunk_size,
+        overlap=overlap,
+        strategy=strategy,
+    )
+    reusable_chunks = collect_reusable_chunks(documents_by_id, current, chunking_config)
+    chunks: list[Chunk] = []
+    chunks_to_encode: list[Chunk] = []
+    chunk_embeddings: dict[str, list[float]] = {}
+    for document in documents_by_id.values():
+        if document.doc_id in reusable_chunks:
+            chunks.extend(reusable_chunks[document.doc_id])
+            for chunk in reusable_chunks[document.doc_id]:
+                chunk_embeddings[chunk.chunk_id] = current.chunk_embeddings[
+                    chunk.chunk_id
+                ]
+        else:
+            changed_chunks = chunk_document(
+                document,
+                compute_document_version(document),
+                chunk_size,
+                overlap,
+                strategy=strategy,
+            )
+            chunks.extend(changed_chunks)
+            chunks_to_encode.extend(changed_chunks)
+
+    chunk_embeddings.update(encode_chunks(embedding_model, chunks_to_encode))
     return PreparedCollection(
         version=version,
         documents_by_id=documents_by_id,
         chunks=chunks,
         chunk_embeddings=chunk_embeddings,
+        chunking_config=chunking_config,
     )
 
 
