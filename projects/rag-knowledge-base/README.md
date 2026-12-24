@@ -140,9 +140,14 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 
 ### 用 `POST /ingest` 摄取文档
 
-**每次摄取成功后，新提交的整批文档会替换上一版。** 请把要保留的全部文档放进同一个 JSON 数组。提交空数组 `[]` 会清空资料。
+请求体是一个 JSON 数组，每项包含一篇完整文档。用 URL 查询参数 `mode` 选择摄取方式。
 
-下面的例子节选自[教学材料](../../notes/rag/practice/practice-materials.md)中的 D1～D3。服务直接读取 `text` 里的正文，`source` 只用来标明出处。
+| 请求                                          | 摄取成功后保留哪些文档                           | 提交空数组 `[]` 的结果 |
+| --------------------------------------------- | ------------------------------------------------ | ---------------------- |
+| `POST /ingest` 或 `POST /ingest?mode=replace` | 全量替换，只保留本次提交的文档                   | 清空资料               |
+| `POST /ingest?mode=upsert`                    | 按 `doc_id` 更新或新增文档，保留本次未提交的文档 | 保留全部文档           |
+
+先用 `POST /ingest` 提交下面三篇短文。正文节选自[教学材料](../../notes/rag/practice/practice-materials.md)中的 D1～D3。服务直接读取 `text` 里的正文，`source` 只用来标明出处。
 
 ```json
 [
@@ -169,7 +174,22 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 
 服务先切分正文，再为每个片段生成向量。每个片段最多 128 个字符，相邻片段不重叠。成功后接口返回 HTTP 200 和资料版本号 `version`。这三份短文各占一个片段，所以文档数 `document_count` 和片段数 `chunk_count` 都是 3。
 
-同一批里出现重复的 `doc_id` 时，接口返回 HTTP 422。文档编号重复或生成向量失败时，服务都会保留上一版资料。
+要把只读查询的重试上限从两次改为一次，用 `POST /ingest?mode=upsert` 提交修改后的 `requests.md` 即可。请保留原来的 `doc_id`。如果换成一个全新的编号，服务会新增一篇文档，原来的重试规则也会保留下来。
+
+```json
+[
+  {
+    "doc_id": "requests.md",
+    "title": "请求处理",
+    "text": "只读查询首次尝试失败后，最多再试一次。认证失败立即停止。写入资料的操作不按这条规则自动重试。",
+    "source": "requests.md"
+  }
+]
+```
+
+更新成功后，`version` 会改变，`document_count` 和 `chunk_count` 仍然都是 3。服务只重新切分和编码 `requests.md`，沿用 `cache.md` 和 `logs.md` 的片段与向量。再次提交相同的更新请求时，服务会返回新的版本号，但不会重复编码。
+
+如果 `mode` 的值无效，或同一批文档中有重复的 `doc_id`，接口会返回 HTTP 422。生成向量失败时，接口返回 HTTP 500。这些情况下，服务都保留上一版资料。
 
 ### 用 `POST /retrieve` 查看检索结果
 
@@ -179,7 +199,7 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 { "question": "认证失败还需要重试吗？", "method": "keyword", "k": 2 }
 ```
 
-响应里的 `version` 应与摄取时的版本号一致。`hits` 按得分从高到低排列，每项包含片段 `chunk` 和得分 `score`，最多返回 `k` 项。按示例做关键词检索，`requests.md` 得 4 分，`logs.md` 得 1 分。两篇都提到了“失败”，只有第一篇写明认证失败后该怎么做。
+响应里的 `version` 应与最近一次摄取成功后返回的版本号一致。`hits` 按得分从高到低排列，每项包含片段 `chunk` 和得分 `score`，最多返回 `k` 项。按示例做关键词检索，`requests.md` 得 4 分，`logs.md` 得 1 分。两篇都提到了“失败”，只有第一篇写明认证失败后该怎么做。
 
 ### 用 `POST /answer` 获取带引用的回答
 

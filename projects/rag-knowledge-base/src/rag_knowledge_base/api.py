@@ -68,7 +68,10 @@ def create_app(
     app = FastAPI()
 
     @app.post("/ingest")
-    def ingest(documents: list[Document]) -> IngestResponse:
+    def ingest(
+        documents: list[Document],
+        mode: Literal["replace", "upsert"] = "replace",
+    ) -> IngestResponse:
         version = uuid.uuid4().hex
         try:
             prepared_collection = store.ingest(
@@ -78,6 +81,7 @@ def create_app(
                 chunk_size=chunk_size,
                 overlap=overlap,
                 strategy=strategy,
+                mode=mode,
             )
         except DuplicateDocumentIdError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e

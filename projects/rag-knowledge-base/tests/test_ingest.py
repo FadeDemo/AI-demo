@@ -19,6 +19,7 @@ from rag_knowledge_base.ingest import (
     CollectionStore,
     DuplicateDocumentIdError,
     PreparedCollection,
+    build_documents_by_id,
     can_reuse_document,
     collect_reusable_chunks,
     compute_document_version,
@@ -177,6 +178,49 @@ class CollectReusableChunksTests(unittest.TestCase):
                 )
 
 
+class BuildDocumentsByIdTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.guide = Document("D1", "指南", "ABC", "guide.md")
+        self.note = Document("D2", "笔记", "DEF", "note.md")
+        self.existing = {"D1": self.guide, "D2": self.note}
+
+    def test_replacement_copies_only_the_submitted_documents(self) -> None:
+        result = build_documents_by_id([self.guide])
+
+        self.assertEqual(result, {"D1": self.guide})
+        self.assertIsNot(result["D1"], self.guide)
+        self.assertEqual(build_documents_by_id([]), {})
+
+    def test_updates_and_adds_documents_without_changing_the_originals(self) -> None:
+        before = deepcopy(self.existing)
+        updated = replace(self.guide, text="XYZ")
+        added = Document("D3", "日志", "GHI", "logs.md")
+
+        result = build_documents_by_id([updated, added], existing=self.existing)
+
+        self.assertEqual(result, {"D1": updated, "D2": self.note, "D3": added})
+        self.assertIsNot(result["D1"], updated)
+        self.assertIsNot(result["D3"], added)
+        self.assertEqual(self.existing, before)
+
+    def test_empty_update_and_replay_preserve_all_documents(self) -> None:
+        before = deepcopy(self.existing)
+        for documents in ([], [self.guide]):
+            with self.subTest(documents=documents):
+                result = build_documents_by_id(documents, existing=self.existing)
+                self.assertEqual(result, before)
+                self.assertIsNot(result, self.existing)
+
+    def test_rejects_duplicate_ids_in_the_submitted_batch(self) -> None:
+        before = deepcopy(self.existing)
+        duplicate = replace(self.guide, text="XYZ")
+        for existing in (None, self.existing):
+            with self.subTest(existing=existing):
+                with self.assertRaises(DuplicateDocumentIdError):
+                    build_documents_by_id([self.guide, duplicate], existing=existing)
+                self.assertEqual(self.existing, before)
+
+
 class PrepareCollectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.guide = Document("D1", "指南", "ABCDE", "guide.md")
@@ -319,6 +363,16 @@ class PrepareCollectionTests(unittest.TestCase):
         self.assertEqual(result.document_count, 0)
         self.model.encode.assert_not_called()
 
+    def test_upsert_without_a_snapshot_prepares_the_submitted_documents(self) -> None:
+        result = prepare_collection(
+            [self.guide], "s1", self.model, chunk_size=10, mode="upsert"
+        )
+
+        self.assertEqual(result.documents_by_id, {"D1": self.guide})
+        self.model.encode.assert_called_once_with(
+            "passage: 指南\nABCDE", normalize_embeddings=True
+        )
+
     def test_propagates_encoding_failure_after_first_chunk(self) -> None:
         failure = RuntimeError("encoding failed")
         self.model.encode.side_effect = [np.array([1.0, 0.0]), failure]
@@ -347,6 +401,82 @@ class PrepareCollectionReuseTests(unittest.TestCase):
             self.documents, "s1", self.model, chunk_size=4
         )
         self.model.encode.reset_mock(side_effect=True)
+
+    def test_invalid_mode_is_rejected_before_building_documents(self) -> None:
+        with patch("rag_knowledge_base.ingest.build_documents_by_id") as build:
+            for current in (None, self.current):
+                with self.subTest(has_snapshot=current is not None):
+                    with self.assertRaisesRegex(ValueError, "mode"):
+                        prepare_collection(
+                            [self.requests],
+                            "s2",
+                            self.model,
+                            chunk_size=4,
+                            current=current,
+                            mode="upsret",
+                        )
+        build.assert_not_called()
+        self.model.encode.assert_not_called()
+
+    def test_empty_batch_clears_on_replace_and_preserves_on_upsert(self) -> None:
+        before = deepcopy(self.current)
+        cleared = prepare_collection(
+            [], "s2", self.model, chunk_size=4, current=self.current, mode="replace"
+        )
+        preserved = prepare_collection(
+            [], "s2", self.model, chunk_size=4, current=self.current, mode="upsert"
+        )
+
+        self.assertEqual(
+            cleared, PreparedCollection("s2", {}, [], {}, before.chunking_config)
+        )
+        self.assertEqual(preserved, replace(before, version="s2"))
+        self.assertEqual(self.current, before)
+        self.model.encode.assert_not_called()
+
+    def test_upsert_reuses_omitted_documents_and_only_rebuilds_changes(self) -> None:
+        before = deepcopy(self.current)
+        updated = replace(self.requests, text="再试一次")
+        added = Document("D4", "日志", "记录耗时", "logs.md")
+        self.model.encode.side_effect = [np.array([0.6, 0.8]), np.array([0.8, 0.6])]
+
+        with patch(
+            "rag_knowledge_base.ingest.chunk_document", wraps=chunk_document
+        ) as split:
+            result = prepare_collection(
+                [updated, added],
+                "s2",
+                self.model,
+                chunk_size=4,
+                current=self.current,
+                mode="upsert",
+            )
+
+        self.assertEqual(
+            result.documents_by_id,
+            {**before.documents_by_id, "D1": updated, "D4": added},
+        )
+        self.assertEqual([c.args[0] for c in split.call_args_list], [updated, added])
+        self.assertEqual(
+            self.model.encode.call_args_list,
+            [
+                call("passage: 请求处理\n再试一次", normalize_embeddings=True),
+                call("passage: 日志\n记录耗时", normalize_embeddings=True),
+            ],
+        )
+        changed, *retained, new = result.chunks
+        self.assertEqual((changed.doc_id, changed.text), ("D1", updated.text))
+        self.assertEqual((new.doc_id, new.text), ("D4", added.text))
+        self.assertEqual(retained, [c for c in before.chunks if c.doc_id == "D2"])
+        self.assertEqual(
+            result.chunk_embeddings,
+            {
+                changed.chunk_id: [0.6, 0.8],
+                new.chunk_id: [0.8, 0.6],
+                **{c.chunk_id: before.chunk_embeddings[c.chunk_id] for c in retained},
+            },
+        )
+        self.assertEqual(self.current, before)
 
     def test_replay_skips_chunking_and_encoding_even_for_empty_documents(self) -> None:
         before = deepcopy(self.current)
@@ -529,6 +659,74 @@ class CollectionStoreTests(unittest.TestCase):
         self.assertEqual(empty.document_count, 0)
         self.assertEqual(second.chunking_config, ChunkingConfig(3, 1, "fixed"))
 
+    def test_upsert_publishes_changes_and_reuses_omitted_documents(self) -> None:
+        first = self.ingest([self.guide, self.note], "v1")
+        before = deepcopy(first)
+        updated = replace(self.guide, text="XYZ")
+        self.model.encode.reset_mock()
+        self.model.encode.return_value = np.array([0.0, 1.0])
+
+        second = self.store.ingest(
+            [updated], "v2", self.model, chunk_size=3, overlap=1, mode="upsert"
+        )
+
+        self.assertIs(self.store.current, second)
+        self.assertEqual(second.version, "v2")
+        self.assertEqual(second.documents_by_id, {"D1": updated, "D2": self.note})
+        changed, retained = second.chunks
+        self.assertEqual((changed.doc_id, changed.text), ("D1", "XYZ"))
+        self.assertEqual(retained, before.chunks[1])
+        self.assertEqual(
+            second.chunk_embeddings,
+            {changed.chunk_id: [0.0, 1.0], retained.chunk_id: [1.0, 0.0]},
+        )
+        self.model.encode.assert_called_once_with(
+            "passage: 指南\nXYZ", normalize_embeddings=True
+        )
+        self.assertEqual(first, before)
+
+        self.model.encode.reset_mock()
+        replay = self.store.ingest(
+            [updated], "v3", self.model, chunk_size=3, overlap=1, mode="upsert"
+        )
+        self.assertIs(self.store.current, replay)
+        self.assertEqual(replay, replace(second, version="v3"))
+        self.model.encode.assert_not_called()
+
+    def test_invalid_mode_preserves_the_published_collection(self) -> None:
+        published = self.ingest([self.guide], "v1")
+        before = deepcopy(published)
+        self.model.encode.reset_mock()
+
+        with self.assertRaisesRegex(ValueError, "mode"):
+            self.store.ingest(
+                [self.note], "v2", self.model, chunk_size=3, overlap=1, mode="upsret"
+            )
+
+        self.model.encode.assert_not_called()
+        self.assertIs(self.store.current, published)
+        self.assertEqual(published, before)
+
+    def test_failed_upsert_keeps_the_previous_document_and_snapshot(self) -> None:
+        published = self.ingest([self.guide, self.note], "v1")
+        before = deepcopy(published)
+        updated = replace(self.guide, text="XYZ")
+        failure = RuntimeError("encoding failed")
+        self.model.encode.reset_mock()
+        self.model.encode.side_effect = failure
+
+        with self.assertRaises(RuntimeError) as caught:
+            self.store.ingest(
+                [updated], "v2", self.model, chunk_size=3, overlap=1, mode="upsert"
+            )
+
+        self.assertIs(caught.exception, failure)
+        self.model.encode.assert_called_once_with(
+            "passage: 指南\nXYZ", normalize_embeddings=True
+        )
+        self.assertIs(self.store.current, published)
+        self.assertEqual(published, before)
+
     def test_duplicate_ids_preserve_the_published_collection(self) -> None:
         published = self.ingest([self.guide], "v1")
         snapshot = deepcopy(published)
@@ -540,16 +738,22 @@ class CollectionStoreTests(unittest.TestCase):
     def test_partial_encoding_failure_preserves_the_published_collection(self) -> None:
         published = self.ingest([self.guide], "v1")
         snapshot = deepcopy(published)
+        note = replace(self.note, text="DEFGH")
+        failure = RuntimeError("encoding failed")
         self.model.encode.reset_mock()
-        self.model.encode.side_effect = [
-            np.array([0.0, 1.0]),
-            RuntimeError("encoding failed"),
-        ]
+        self.model.encode.side_effect = [np.array([0.0, 1.0]), failure]
 
-        with self.assertRaises(RuntimeError):
-            self.ingest([self.note, self.guide], "v2")
+        with self.assertRaises(RuntimeError) as caught:
+            self.ingest([self.guide, note], "v2")
 
-        self.assertEqual(self.model.encode.call_count, 2)
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(
+            self.model.encode.call_args_list,
+            [
+                call("passage: 笔记\nDEF", normalize_embeddings=True),
+                call("passage: 笔记\nFGH", normalize_embeddings=True),
+            ],
+        )
         self.assertIs(self.store.current, published)
         self.assertEqual(published, snapshot)
 
@@ -607,6 +811,47 @@ class IngestRouteTests(unittest.TestCase):
                     )
                     previous_version = published.version
 
+    def test_post_reuses_unchanged_documents_on_replay_and_update(self) -> None:
+        guide = {"doc_id": "D1", "title": "指南", "text": "ABC", "source": "guide.md"}
+        note = {"doc_id": "D2", "title": "笔记", "text": "DEF", "source": "note.md"}
+        updated = {**guide, "text": "XYZ"}
+
+        with TestClient(self.app) as client:
+            first = client.post("/ingest", json=[guide, note])
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(self.model.encode.call_count, 2)
+            before = deepcopy(self.store.current)
+            self.model.encode.reset_mock()
+
+            with patch(
+                "rag_knowledge_base.ingest.chunk_document", wraps=chunk_document
+            ) as split:
+                replay = client.post("/ingest", json=[guide, note])
+                self.assertEqual(replay.status_code, 200)
+                split.assert_not_called()
+                self.model.encode.assert_not_called()
+                version = replay.json()["version"]
+                self.assertNotEqual(version, before.version)
+                self.assertEqual(self.store.current, replace(before, version=version))
+
+                self.model.encode.return_value = np.array([0.0, 1.0])
+                response = client.post("/ingest", json=[updated, note])
+                self.assertEqual(response.status_code, 200)
+                split.assert_called_once()
+                self.assertEqual(split.call_args.args[0], Document(**updated))
+                self.model.encode.assert_called_once_with(
+                    "passage: 指南\nXYZ", normalize_embeddings=True
+                )
+
+        published = self.store.current
+        changed, reused = published.chunks
+        self.assertEqual(changed.text, "XYZ")
+        self.assertEqual(reused, before.chunks[1])
+        self.assertEqual(
+            published.chunk_embeddings,
+            {changed.chunk_id: [0.0, 1.0], reused.chunk_id: [1.0, 0.0]},
+        )
+
     def test_duplicate_ids_return_422_and_preserve_the_published_collection(
         self,
     ) -> None:
@@ -630,6 +875,40 @@ class IngestRouteTests(unittest.TestCase):
         self.assertEqual(self.model.mock_calls, [])
         self.assertIs(self.store.current, published)
         self.assertEqual(self.store.current, snapshot)
+
+    def test_invalid_mode_returns_422_before_ingest(self) -> None:
+        guide = {"doc_id": "D1", "title": "指南", "text": "ABC", "source": "guide.md"}
+        with TestClient(self.app) as client:
+            self.assertEqual(client.post("/ingest", json=[guide]).status_code, 200)
+            published = self.store.current
+            self.model.reset_mock()
+            with patch.object(self.store, "ingest", wraps=self.store.ingest) as ingest:
+                response = client.post("/ingest?mode=upsret", json=[])
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"][0]["loc"], ["query", "mode"])
+        ingest.assert_not_called()
+        self.assertEqual(self.model.mock_calls, [])
+        self.assertIs(self.store.current, published)
+
+    def test_failed_upsert_returns_500_and_keeps_the_previous_snapshot(self) -> None:
+        guide = {"doc_id": "D1", "title": "指南", "text": "ABC", "source": "guide.md"}
+        updated = {**guide, "text": "XYZ"}
+
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            self.assertEqual(client.post("/ingest", json=[guide]).status_code, 200)
+            published = self.store.current
+            before = deepcopy(published)
+            self.model.encode.reset_mock()
+            self.model.encode.side_effect = ValueError("encoding failed")
+            response = client.post("/ingest?mode=upsert", json=[updated])
+
+        self.assertEqual(response.status_code, 500)
+        self.model.encode.assert_called_once_with(
+            "passage: 指南\nXYZ", normalize_embeddings=True
+        )
+        self.assertIs(self.store.current, published)
+        self.assertEqual(published, before)
 
     def test_encoding_value_error_returns_500(self) -> None:
         self.model.encode.side_effect = ValueError("encoding failed")
@@ -745,6 +1024,58 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
         self.model.encode.assert_called_once_with(
             "query: 认证失败", normalize_embeddings=True
         )
+
+    def test_upsert_keeps_omitted_documents_until_replacement(self) -> None:
+        requests, cache, logs = self.documents
+        original = {**requests, "text": "只读查询首次尝试失败后，最多再试两次。"}
+        updated = {**requests, "text": "只读查询首次尝试失败后，最多再试一次。"}
+        query = {
+            "question": "只读查询失败后，最多尝试几次？",
+            "method": "keyword",
+            "k": 3,
+        }
+        initial = [original, cache, logs]
+        after_update = [updated, cache, logs]
+        previous_version = None
+        cases = (
+            ("/ingest", initial, initial, initial),
+            ("/ingest?mode=upsert", [updated], after_update, [updated]),
+            ("/ingest?mode=upsert", [updated], after_update, []),
+            ("/ingest?mode=upsert", [], after_update, []),
+            ("/ingest?mode=replace", [updated], [updated], []),
+            ("/ingest", [], [], []),
+        )
+        for path, submitted, expected, encoded in cases:
+            with self.subTest(
+                path=path, submitted=len(submitted), encoded=len(encoded)
+            ):
+                self.model.encode.reset_mock()
+                response = self.client.post(path, json=submitted)
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertNotEqual(result["version"], previous_version)
+                self.assertEqual(result["document_count"], len(expected))
+                self.assertEqual(result["chunk_count"], len(expected))
+                self.assertEqual(
+                    self.model.encode.call_args_list,
+                    [
+                        call(
+                            f"passage: {doc['title']}\n{doc['text']}",
+                            normalize_embeddings=True,
+                        )
+                        for doc in encoded
+                    ],
+                )
+                retrieved = self.client.post("/retrieve", json=query)
+                self.assertEqual(retrieved.status_code, 200)
+                retrieval = retrieved.json()
+                self.assertEqual(retrieval["version"], result["version"])
+                chunks = [hit["chunk"] for hit in retrieval["hits"]]
+                self.assertCountEqual(
+                    [(c["doc_id"], c["text"]) for c in chunks],
+                    [(doc["doc_id"], doc["text"]) for doc in expected],
+                )
+                previous_version = result["version"]
 
     def test_only_changed_documents_get_new_versions_and_chunk_ids(self) -> None:
         requests, cache, _ = self.documents

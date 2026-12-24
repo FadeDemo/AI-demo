@@ -1,6 +1,7 @@
 import json
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from typing import Literal
 
 from sentence_transformers import SentenceTransformer
 
@@ -77,6 +78,23 @@ def collect_reusable_chunks(
     return reusable_chunks
 
 
+def build_documents_by_id(
+    documents: list[Document],
+    *,
+    existing: dict[str, Document] | None = None,
+) -> dict[str, Document]:
+    doc_ids = [doc.doc_id for doc in documents]
+    if len(set(doc_ids)) != len(doc_ids):
+        raise DuplicateDocumentIdError("同一批文档中的 doc_id 不能重复")
+    if existing is None:
+        result = {}
+    else:
+        result = existing.copy()
+    for document in documents:
+        result[document.doc_id] = replace(document)
+    return result
+
+
 def prepare_collection(
     documents: list[Document],
     version: str,
@@ -86,11 +104,16 @@ def prepare_collection(
     overlap: int = 0,
     strategy: str = "fixed",
     current: PreparedCollection | None = None,
+    mode: Literal["replace", "upsert"] = "replace",
 ) -> PreparedCollection:
-    doc_ids = [doc.doc_id for doc in documents]
-    if len(set(doc_ids)) != len(doc_ids):
-        raise DuplicateDocumentIdError("同一批文档中的 doc_id 不能重复")
-    documents_by_id = {doc.doc_id: replace(doc) for doc in documents}
+    if mode not in ["replace", "upsert"]:
+        raise ValueError("mode 必须是 replace 或 upsert")
+    documents_by_id = build_documents_by_id(
+        documents,
+        existing=current.documents_by_id
+        if mode != "replace" and current is not None
+        else None,
+    )
     chunking_config = ChunkingConfig(
         chunk_size=chunk_size,
         overlap=overlap,
@@ -141,6 +164,7 @@ class CollectionStore:
         chunk_size: int,
         overlap: int = 0,
         strategy: str = "fixed",
+        mode: Literal["replace", "upsert"] = "replace",
     ) -> PreparedCollection:
         prepared_collection = prepare_collection(
             documents,
@@ -149,6 +173,18 @@ class CollectionStore:
             chunk_size=chunk_size,
             overlap=overlap,
             strategy=strategy,
+            current=self.current,
+            mode=mode,
         )
         self.current = prepared_collection
         return prepared_collection
+
+    def delete_document(
+        self,
+        doc_id: str,
+        version: str,
+        embedding_model: SentenceTransformer,
+    ) -> PreparedCollection:
+        if self.current is None:
+            raise ValueError("请先摄取文档")
+        pass
