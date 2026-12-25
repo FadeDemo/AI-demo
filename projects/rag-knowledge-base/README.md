@@ -136,7 +136,7 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
   --factory --host 127.0.0.1 --port 8000
 ```
 
-服务只监听本机的 `127.0.0.1:8000`。保持终端运行，在浏览器打开[本机接口文档](http://127.0.0.1:8000/docs)。展开相应的 POST 接口，点击 `Try it out`，用示例 JSON 替换请求体，再点击 `Execute`。用完后在终端按 `Ctrl+C` 停止服务。
+服务只监听本机的 `127.0.0.1:8000`。保持终端运行，在浏览器打开[本机接口文档](http://127.0.0.1:8000/docs)。展开要试用的接口，点击 `Try it out`，按下面的示例填写查询参数或 JSON 请求体，再点击 `Execute`。用完后在终端按 `Ctrl+C` 停止服务。
 
 ### 用 `POST /ingest` 摄取文档
 
@@ -191,6 +191,24 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 
 如果 `mode` 的值无效，或同一批文档中有重复的 `doc_id`，接口会返回 HTTP 422。生成向量失败时，接口返回 HTTP 500。这些情况下，服务都保留上一版资料。
 
+### 用 `DELETE /documents` 删除文档
+
+删除 `cache.md` 前，先向 `POST /retrieve` 提交下面的请求。返回的 `hits` 中有一项的 `chunk.doc_id` 是 `cache.md`。
+
+```json
+{
+  "question": "查询缓存多久过期，资料更新后还能复用吗？",
+  "method": "keyword",
+  "k": 3
+}
+```
+
+在本机接口文档中展开 `DELETE /documents`，把查询参数 `doc_id` 设为 `cache.md`，点击 `Execute`。浏览器会发出 `DELETE /documents?doc_id=cache.md` 请求，无需填写请求体。
+
+删除成功后，接口返回 HTTP 200 和新的资料版本号 `version`。服务沿用 `requests.md` 和 `logs.md` 的片段与向量。这两篇文档各占一个片段，所以 `document_count` 和 `chunk_count` 都从 3 变为 2。
+
+再次提交同一条检索请求，`hits` 中就没有 `cache.md` 的片段了。`requests.md` 和 `logs.md` 都包含问题中的“资料”，所以仍会出现在检索结果中。
+
 ### 用 `POST /retrieve` 查看检索结果
 
 下面的请求用关键词检索，最多取两个片段。将 `method` 改为 `vector` 就能试用向量检索。两种检索方式都不会调用生成模型。
@@ -199,7 +217,9 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 { "question": "认证失败还需要重试吗？", "method": "keyword", "k": 2 }
 ```
 
-响应里的 `version` 应与最近一次摄取成功后返回的版本号一致。`hits` 按得分从高到低排列，每项包含片段 `chunk` 和得分 `score`，最多返回 `k` 项。按示例做关键词检索，`requests.md` 得 4 分，`logs.md` 得 1 分。两篇都提到了“失败”，只有第一篇写明认证失败后该怎么做。
+响应里的 `version` 表示检索开始时的资料版本。在这个例子里，它与删除 `cache.md` 时返回的版本号一致。
+
+`hits` 按得分从高到低排列，每项包含片段 `chunk` 和得分 `score`，最多返回 `k` 项。按示例做关键词检索，`requests.md` 得 4 分，`logs.md` 得 1 分。两篇都提到了“失败”，只有第一篇写明认证失败后该怎么做。
 
 ### 用 `POST /answer` 获取带引用的回答
 
@@ -209,13 +229,14 @@ uv run --extra openai uvicorn rag_knowledge_base.server:create_server_app \
 
 ### 资料不足和请求失败时怎么看响应
 
-| 响应                                                 | 含义                                                                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| HTTP 200，`status` 为 `insufficient_evidence`        | 没有片段入选，或模型判断证据不足。`statements` 为空列表。没有片段入选时，服务跳过生成调用。                         |
-| HTTP 409                                             | 服务启动后还没成功摄取过资料。先调用 `/ingest`，再检索或提问。                                                      |
-| HTTP 422                                             | 请求未通过校验。检索和回答都要求 `question` 去掉首尾空白后有内容，`method` 为 `keyword` 或 `vector`，`k` 为正整数。 |
-| HTTP 502，`detail` 为 `model_call_failed`            | 模型调用失败，例如重试后仍然超时。                                                                                  |
-| HTTP 502，`detail` 为 `generation_validation_failed` | 模型输出被截断、回答结构有误或引用了本次没有发送的证据编号。                                                        |
+| 响应                                                 | 含义                                                                                                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP 200，`status` 为 `insufficient_evidence`        | 没有片段入选，或模型判断证据不足。`statements` 为空列表。没有片段入选时，服务跳过生成调用。                                                      |
+| HTTP 404                                             | 知识库中找不到要删除的文档。再次删除 `cache.md` 就会收到这个响应，资料版本号保持不变。                                                           |
+| HTTP 409                                             | 服务启动后还没成功摄取过资料。先调用 `POST /ingest`，再删除文档、检索或提问。                                                                    |
+| HTTP 422                                             | 请求未通过校验。删除文档时必须提供 `doc_id`。检索和回答都要求 `question` 去掉首尾空白后有内容，`method` 为 `keyword` 或 `vector`，`k` 为正整数。 |
+| HTTP 502，`detail` 为 `model_call_failed`            | 模型调用失败，例如重试后仍然超时。                                                                                                               |
+| HTTP 502，`detail` 为 `generation_validation_failed` | 模型输出被截断、回答结构有误或引用了本次没有发送的证据编号。                                                                                     |
 
 ## 语料与文档加载
 

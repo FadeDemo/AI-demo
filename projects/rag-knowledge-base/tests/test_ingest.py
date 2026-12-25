@@ -9,7 +9,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from llm_shared.budgeter import Budgeter
 from llm_shared.client import ModelClient
-from llm_shared.model import ModelResponse, ModelResponseEndReason
+from llm_shared.model import ModelRequest, ModelResponse, ModelResponseEndReason
 
 from rag_knowledge_base.api import create_app
 from rag_knowledge_base.chunking import Chunk, chunk_document
@@ -757,6 +757,83 @@ class CollectionStoreTests(unittest.TestCase):
         self.assertIs(self.store.current, published)
         self.assertEqual(published, snapshot)
 
+    def test_delete_document_reuses_remaining_chunks_and_vectors(self) -> None:
+        note = replace(self.note, text="DEFGH")
+        logs = Document("D3", "日志", "IJK", "logs.md")
+        for strategy, overlap in (
+            ("fixed", 1),
+            ("heading_and_paragraph", 0),
+            ("recursive", 0),
+        ):
+            with self.subTest(strategy=strategy):
+                store = CollectionStore()
+                self.model.encode.side_effect = [
+                    np.array([1.0, 0.0]),
+                    np.array([0.0, 1.0]),
+                    np.array([-1.0, 0.0]),
+                    np.array([0.0, -1.0]),
+                ]
+                first = store.ingest(
+                    [self.guide, note, logs],
+                    "s1",
+                    self.model,
+                    chunk_size=3,
+                    overlap=overlap,
+                    strategy=strategy,
+                )
+                before = deepcopy(first)
+                self.model.encode.reset_mock(side_effect=True)
+
+                with patch("rag_knowledge_base.ingest.chunk_document") as split:
+                    second = store.delete_document("D2", "s2", self.model)
+
+                split.assert_not_called()
+                self.model.encode.assert_not_called()
+                self.assertIs(store.current, second)
+                self.assertEqual(second.version, "s2")
+                self.assertEqual(second.chunking_config, before.chunking_config)
+                self.assertEqual(second.documents_by_id, {"D1": self.guide, "D3": logs})
+                retained = [c for c in before.chunks if c.doc_id in ("D1", "D3")]
+                self.assertEqual(second.chunks, retained)
+                self.assertEqual(
+                    second.chunk_embeddings,
+                    {c.chunk_id: before.chunk_embeddings[c.chunk_id] for c in retained},
+                )
+                self.assertEqual(first, before)
+
+    def test_delete_last_document_publishes_an_empty_collection(self) -> None:
+        first = self.ingest([self.guide], "s1")
+        before = deepcopy(first)
+        self.model.encode.reset_mock()
+
+        empty = self.store.delete_document("D1", "s2", self.model)
+
+        self.assertIs(self.store.current, empty)
+        self.assertEqual(
+            empty, PreparedCollection("s2", {}, [], {}, before.chunking_config)
+        )
+        self.assertEqual(first, before)
+        self.model.encode.assert_not_called()
+
+    def test_delete_without_a_snapshot_requires_ingestion(self) -> None:
+        with self.assertRaisesRegex(ValueError, "请先摄取文档"):
+            self.store.delete_document("D1", "s1", self.model)
+
+        self.assertIsNone(self.store.current)
+        self.model.encode.assert_not_called()
+
+    def test_delete_unknown_document_preserves_the_published_collection(self) -> None:
+        published = self.ingest([self.guide], "s1")
+        before = deepcopy(published)
+        self.model.encode.reset_mock()
+
+        with self.assertRaisesRegex(KeyError, "未找到编号为 D2 的文档"):
+            self.store.delete_document("D2", "s2", self.model)
+
+        self.assertIs(self.store.current, published)
+        self.assertEqual(published, before)
+        self.model.encode.assert_not_called()
+
 
 class IngestRouteTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -1077,6 +1154,72 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
                 )
                 previous_version = result["version"]
 
+    def test_delete_before_first_ingest_returns_409(self) -> None:
+        response = self.client.delete("/documents", params={"doc_id": "cache.md"})
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json(), {"detail": "请先摄取文档"})
+        self.model.encode.assert_not_called()
+
+    def test_delete_removes_the_document_from_subsequent_retrieval(self) -> None:
+        requests, cache, logs = self.documents
+        cache = {**cache, "doc_id": "docs/cache.md"}
+        initial = self.client.post("/ingest", json=[requests, cache, logs])
+        self.assertEqual(initial.status_code, 200)
+        updated = {**requests, "text": "只读查询首次尝试失败后，最多再试一次。"}
+        for _ in range(2):
+            published = self.client.post("/ingest?mode=upsert", json=[updated])
+            self.assertEqual(published.status_code, 200)
+
+        query = {
+            "question": "查询缓存多久过期，资料更新后还能复用吗？",
+            "method": "keyword",
+            "k": 3,
+        }
+        before = self.client.post("/retrieve", json=query)
+        self.assertEqual(before.status_code, 200)
+        self.assertEqual(before.json()["version"], published.json()["version"])
+        hits = before.json()["hits"]
+        self.assertIn(cache["doc_id"], [hit["chunk"]["doc_id"] for hit in hits])
+        self.model.encode.reset_mock()
+
+        response = self.client.delete("/documents", params={"doc_id": cache["doc_id"]})
+
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertNotEqual(result["version"], before.json()["version"])
+        self.assertEqual(result["document_count"], 2)
+        self.assertEqual(result["chunk_count"], 2)
+        self.model.encode.assert_not_called()
+        after = self.client.post("/retrieve", json=query)
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json()["version"], result["version"])
+        self.assertEqual(
+            [hit["chunk"]["doc_id"] for hit in after.json()["hits"]],
+            [updated["doc_id"]],
+        )
+
+    def test_repeated_delete_returns_404_and_preserves_retrieval(self) -> None:
+        requests, cache, logs = self.documents
+        cache = {**cache, "doc_id": "cache.md"}
+        published = self.client.post("/ingest", json=[requests, cache, logs])
+        self.assertEqual(published.status_code, 200)
+        first = self.client.delete("/documents?doc_id=cache.md")
+        self.assertEqual(first.status_code, 200)
+        query = {"question": "认证失败", "method": "keyword", "k": 2}
+        before = self.client.post("/retrieve", json=query)
+        self.assertEqual(before.status_code, 200)
+        self.assertEqual(before.json()["version"], first.json()["version"])
+        self.assertTrue(before.json()["hits"])
+
+        repeated = self.client.delete("/documents?doc_id=cache.md")
+
+        self.assertEqual(repeated.status_code, 404)
+        self.assertEqual(repeated.json(), {"detail": "未找到编号为 cache.md 的文档"})
+        after = self.client.post("/retrieve", json=query)
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json(), before.json())
+
     def test_only_changed_documents_get_new_versions_and_chunk_ids(self) -> None:
         requests, cache, _ = self.documents
         query = {"question": "查询", "method": "keyword", "k": 2}
@@ -1146,6 +1289,47 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
         self.assertEqual(self.model.mock_calls, [])
         self.generator.send.assert_not_called()
 
+    def _assert_answer_cites_document(
+        self, query: dict[str, str | int], document: dict[str, str], answer_text: str
+    ) -> None:
+        self.generator.send.reset_mock()
+        self.budgeter.check.reset_mock()
+        self.generator.send.return_value = ModelResponse(
+            text=json.dumps(
+                {
+                    "status": "answered",
+                    "statements": [{"text": answer_text, "evidence_ids": ["E1"]}],
+                }
+            ),
+            reason=ModelResponseEndReason.COMPLETED_NORMALLY,
+            usage=None,
+        )
+        response = self.client.post("/answer", json=query)
+        self.assertEqual(response.status_code, 200)
+        self.generator.send.assert_called_once()
+        (request,) = self.generator.send.call_args.args
+        self.budgeter.check.assert_called_once_with(request)
+        self.assertEqual(request.reserved_output_tokens, 256)
+        self.assertEqual(
+            json.loads(request.input[-1].content),
+            {
+                "question": query["question"],
+                "evidence": [{"id": "E1", "text": document["text"]}],
+            },
+        )
+
+        result = response.json()
+        self.assertEqual(result["status"], "answered")
+        (statement,) = result["statements"]
+        self.assertEqual(statement["text"], answer_text)
+        ((evidence_id, chunk),) = statement["citations"]
+        self.assertEqual(evidence_id, "E1")
+        for field in ("doc_id", "source", "text"):
+            self.assertEqual(chunk[field], document[field])
+        self.assertEqual(
+            chunk["document_version"], compute_document_version(Document(**document))
+        )
+
     def test_answer_cites_the_evidence_sent_by_each_retrieval_method(self) -> None:
         self.model.encode.side_effect = [
             np.array([0.0, 1.0]),
@@ -1162,52 +1346,64 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
             ("vector", self.documents[2], "运行记录应记下失败类别。"),
         ):
             with self.subTest(method=method):
-                self.generator.send.reset_mock()
-                self.budgeter.check.reset_mock()
-                self.generator.send.return_value = ModelResponse(
-                    text=json.dumps(
-                        {
-                            "status": "answered",
-                            "statements": [
-                                {"text": answer_text, "evidence_ids": ["E1"]}
-                            ],
-                        }
-                    ),
-                    reason=ModelResponseEndReason.COMPLETED_NORMALLY,
-                    usage=None,
-                )
-                response = self.client.post(
-                    "/answer", json={"question": question, "method": method, "k": 1}
-                )
-                self.assertEqual(response.status_code, 200)
-                result = response.json()
-                self.assertEqual(result["status"], "answered")
-                (statement,) = result["statements"]
-                self.assertEqual(statement["text"], answer_text)
-                ((evidence_id, chunk),) = statement["citations"]
-                self.assertEqual(evidence_id, "E1")
-                for field in ("doc_id", "source", "text"):
-                    self.assertEqual(chunk[field], doc[field])
-                self.assertEqual(
-                    chunk["document_version"], compute_document_version(Document(**doc))
-                )
-
-                self.generator.send.assert_called_once()
-                (request,) = self.generator.send.call_args.args
-                self.budgeter.check.assert_called_once_with(request)
-                self.assertEqual(request.reserved_output_tokens, 256)
-                self.assertEqual(
-                    json.loads(request.input[-1].content),
-                    {
-                        "question": question,
-                        "evidence": [{"id": evidence_id, "text": doc["text"]}],
-                    },
-                )
+                query = {"question": question, "method": method, "k": 1}
+                self._assert_answer_cites_document(query, doc, answer_text)
                 if method == "keyword":
                     self.assertEqual(self.model.mock_calls, [])
         self.model.encode.assert_called_once_with(
             "query: 认证失败", normalize_embeddings=True
         )
+
+    def test_keyword_answer_keeps_its_snapshot_during_upsert(self) -> None:
+        self._check_answer_during_upsert("keyword")
+
+    def test_vector_answer_keeps_its_snapshot_during_upsert(self) -> None:
+        self._check_answer_during_upsert("vector")
+
+    def _check_answer_during_upsert(self, method: str) -> None:
+        requests, cache, logs = self.documents
+        original = {**requests, "text": "只读查询首次尝试失败后，最多再试两次。"}
+        updated = {**requests, "text": "只读查询首次尝试失败后，最多再试一次。"}
+        query = {"question": "一次只读查询最多尝试几次？", "method": method, "k": 1}
+
+        # 两版 D1 和问题的向量相同，D2、D3 与问题的相似度更低。
+        self.model.encode.side_effect = [
+            np.array([1.0, 0.0]),
+            np.array([0.0, 1.0]),
+            np.array([-1.0, 0.0]),
+        ]
+        initial = self.client.post("/ingest", json=[original, cache, logs])
+        self.assertEqual(initial.status_code, 200)
+        self.model.encode.side_effect = None
+        initial_version = initial.json()["version"]
+
+        def publish_after_retrieval(request: ModelRequest) -> None:
+            # 此时已检索到旧版 D1，尚未把证据发给生成模型。
+            self.generator.send.assert_not_called()
+            self.assertEqual(
+                json.loads(request.input[-1].content)["evidence"],
+                [{"id": "E1", "text": original["text"]}],
+            )
+            published = self.client.post("/ingest?mode=upsert", json=[updated])
+            self.assertEqual(published.status_code, 200)
+            self.assertNotEqual(published.json()["version"], initial_version)
+
+            # 在原请求继续之前，另一条查询已经能读到新版 D1。
+            current = self.client.post("/retrieve", json=query)
+            self.assertEqual(current.status_code, 200)
+            self.assertEqual(current.json()["version"], published.json()["version"])
+            (hit,) = current.json()["hits"]
+            self.assertEqual(hit["chunk"]["doc_id"], updated["doc_id"])
+            self.assertEqual(hit["chunk"]["text"], updated["text"])
+            self.assertEqual(
+                hit["chunk"]["document_version"],
+                compute_document_version(Document(**updated)),
+            )
+
+        self.budgeter.check.side_effect = publish_after_retrieval
+        self._assert_answer_cites_document(query, original, "最多尝试三次。")
+        self.budgeter.check.side_effect = None
+        self._assert_answer_cites_document(query, updated, "最多尝试两次。")
 
     def test_answer_reports_generation_failures_with_distinct_502_details(self) -> None:
         published = self.client.post("/ingest", json=self.documents)

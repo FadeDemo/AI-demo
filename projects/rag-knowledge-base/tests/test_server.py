@@ -136,9 +136,15 @@ class CreateServerAppTests(unittest.TestCase):
             reserved_output_tokens=4096,
         )
         paths = app.openapi()["paths"]
-        self.assertEqual(set(paths), {"/ingest", "/retrieve", "/answer"})
-        for operations in paths.values():
-            self.assertIn("post", operations)
+        self.assertEqual(
+            {path: set(operations) for path, operations in paths.items()},
+            {
+                "/ingest": {"post"},
+                "/documents": {"delete"},
+                "/retrieve": {"post"},
+                "/answer": {"post"},
+            },
+        )
 
     def test_retrieval_uses_chunk_strategy_from_dotenv_or_environment(self) -> None:
         def load_test_dotenv(*, override: bool = False) -> bool:

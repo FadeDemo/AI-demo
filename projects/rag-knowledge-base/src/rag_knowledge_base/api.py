@@ -91,6 +91,24 @@ def create_app(
             chunk_count=len(prepared_collection.chunks),
         )
 
+    @app.delete("/documents")
+    def delete_document(doc_id: str) -> IngestResponse:
+        collection = store.current
+        if collection is None:
+            raise HTTPException(status_code=409, detail="请先摄取文档")
+        version = uuid.uuid4().hex
+        try:
+            prepared_collection = store.delete_document(
+                doc_id, version, embedding_model
+            )
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=e.args[0]) from e
+        return IngestResponse(
+            version=prepared_collection.version,
+            document_count=prepared_collection.document_count,
+            chunk_count=len(prepared_collection.chunks),
+        )
+
     @app.post("/retrieve")
     def retrieve(request: RetrievalRequest) -> RetrievalResponse:
         collection = store.current

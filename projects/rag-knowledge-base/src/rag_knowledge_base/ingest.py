@@ -187,4 +187,19 @@ class CollectionStore:
     ) -> PreparedCollection:
         if self.current is None:
             raise ValueError("请先摄取文档")
-        pass
+        if doc_id not in self.current.documents_by_id:
+            raise KeyError(f"未找到编号为 {doc_id} 的文档")
+        needed_documents = [
+            document
+            for document in self.current.documents_by_id.values()
+            if document.doc_id != doc_id
+        ]
+        return self.ingest(
+            needed_documents,
+            version,
+            embedding_model,
+            chunk_size=self.current.chunking_config.chunk_size,
+            overlap=self.current.chunking_config.overlap,
+            strategy=self.current.chunking_config.strategy,
+            mode="replace",
+        )
