@@ -1,0 +1,62 @@
+[
+  {
+    "query_id": "q02",
+    "text": "请求一直没有新数据时，应分别限制哪些等待阶段，怎样限制整轮处理时间？",
+    "evidence_units": [
+      {
+        "doc_id": "requests/request-timeout.md",
+        "document_version": "3111f82d43db8423271c6832cf127c6ca6838cd7fec54a38f8b75b9c3d38185f",
+        "start": 13,
+        "end": 67
+      },
+      {
+        "doc_id": "requests/request-timeout.md",
+        "document_version": "3111f82d43db8423271c6832cf127c6ca6838cd7fec54a38f8b75b9c3d38185f",
+        "start": 69,
+        "end": 85
+      }
+    ]
+  },
+  {
+    "query_id": "q03",
+    "text": "读取 UTF-8 语料后应怎样清理正文，Markdown 标题标记会保留吗？",
+    "evidence_units": [
+      {
+        "doc_id": "python/utf8-files.md",
+        "document_version": "81f6adf421b5cceafe25541d33003466f45e31cf0f2565b90877f08ae22d9df2",
+        "start": 35,
+        "end": 79
+      }
+    ]
+  },
+  {
+    "query_id": "q08",
+    "text": "聊天记录太长，想删掉早先的对话来腾地方，裁剪时必须保留什么，工具往返记录该怎样保持对应？",
+    "evidence_units": [
+      {
+        "doc_id": "context/history-pruning.md",
+        "document_version": "72dd7d142083f85cdacfb77f19bd381e1a64bb0732078b7df92411e5f4977d18",
+        "start": 42,
+        "end": 75
+      },
+      {
+        "doc_id": "output/tool-arguments.md",
+        "document_version": "b6d105ea0e2bda3d5808fa672f1447135e1334137dcfd00a0f53c1055be8e303",
+        "start": 89,
+        "end": 120
+      }
+    ]
+  },
+  {
+    "query_id": "q15",
+    "text": "在本练习中，__init__.py 对 rag_knowledge_base 起什么作用？",
+    "evidence_units": [
+      {
+        "doc_id": "python/package-init.md",
+        "document_version": "d581c952021e6cf87c593e414e5825f93bee7343e7747031bb78d301150c6627",
+        "start": 12,
+        "end": 70
+      }
+    ]
+  }
+]
