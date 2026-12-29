@@ -58,5 +58,22 @@
         "end": 70
       }
     ]
+  },
+  {
+    "query_id": "q19",
+    "text": "限流规则规定每分钟最多可发送多少次请求？",
+    "evidence_units": []
+  },
+  {
+    "query_id": "q13",
+    "text": "uv sync 根据哪两个项目文件恢复环境？",
+    "evidence_units": [
+      {
+        "doc_id": "python/uv-sync.md",
+        "document_version": "e2ccf9271989ac201f90fdcc3d4c89c2e479f317fe4e3aebb98808724bff949e",
+        "start": 87,
+        "end": 148
+      }
+    ]
   }
 ]
