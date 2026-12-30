@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from rag_knowledge_base.chunking import Chunk
 from rag_knowledge_base.document import Document
 from rag_knowledge_base.ingest import compute_document_version
 
@@ -85,3 +86,40 @@ def get_evidence_text(
     if unit.start >= unit.end:
         raise ValueError("Start must be less than end")
     return documents_by_id[unit.doc_id].text[unit.start : unit.end]
+
+
+def is_evidence_unit_covered(
+    unit: EvidenceUnit,
+    chunks: list[Chunk],
+) -> bool:
+    chunk_list: list[Chunk] = []
+    for chunk in chunks:
+        if (
+            chunk.doc_id == unit.doc_id
+            and chunk.document_version == unit.document_version
+        ):
+            chunk_list.append(chunk)
+    chunk_list = sorted(chunk_list, key=lambda x: x.start)
+    covered_end = unit.start
+    for chunk in chunk_list:
+        if chunk.end <= covered_end:
+            continue
+        if chunk.start > covered_end:
+            return False
+        covered_end = chunk.end
+        if covered_end >= unit.end:
+            return True
+    return False
+
+
+def calculate_evidence_coverage(
+    query: AnnotatedQuery,
+    chunks: list[Chunk],
+) -> float | None:
+    if not query.evidence_units:
+        return None
+    cnt = 0
+    for unit in query.evidence_units:
+        if is_evidence_unit_covered(unit, chunks):
+            cnt += 1
+    return cnt / len(query.evidence_units)

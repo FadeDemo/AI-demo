@@ -1,4 +1,4 @@
-"""验证切块评测的标注读取和证据原文回查。"""
+"""验证切块评测的标注读取、原文回查和证据覆盖判断。"""
 
 import json
 import unittest
@@ -6,10 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from rag_knowledge_base.chunking import Chunk, chunk_document
 from rag_knowledge_base.chunking_evaluation import (
     AnnotatedQuery,
     EvidenceUnit,
+    calculate_evidence_coverage,
     get_evidence_text,
+    is_evidence_unit_covered,
     load_chunking_annotations,
 )
 from rag_knowledge_base.document import Document
@@ -154,6 +157,96 @@ class EvidenceTextTests(unittest.TestCase):
                 unit = replace(self.unit, start=start, end=end)
                 with self.assertRaises(ValueError):
                     get_evidence_text(unit, self.documents)
+
+
+class EvidenceUnitCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = "# 重试\n认证失败立即停止。\n结束"
+        self.unit = EvidenceUnit("D1", "v1", 5, 14)
+
+    def chunk(self, start: int, end: int) -> Chunk:
+        return Chunk(
+            chunk_id=f"D1:{start}-{end}",
+            doc_id="D1",
+            document_version="v1",
+            title="重试",
+            source="重试.md",
+            start=start,
+            end=end,
+            text=self.text[start:end],
+        )
+
+    def test_empty_results_leave_evidence_uncovered(self) -> None:
+        self.assertIs(is_evidence_unit_covered(self.unit, []), False)
+
+    def test_single_chunk_must_cover_both_boundaries(self) -> None:
+        for start, end, expected in (
+            (5, 14, True),
+            (4, 15, True),
+            (6, 14, False),
+            (5, 13, False),
+            (0, 5, False),
+            (14, 17, False),
+        ):
+            with self.subTest(start=start, end=end):
+                chunks = [self.chunk(start, end)]
+                self.assertIs(is_evidence_unit_covered(self.unit, chunks), expected)
+
+    def test_combines_adjacent_chunks_without_reordering_input(self) -> None:
+        first, middle, last = self.chunk(4, 8), self.chunk(8, 11), self.chunk(11, 15)
+        chunks = [last, first, middle]
+
+        self.assertIs(is_evidence_unit_covered(self.unit, chunks), True)
+        self.assertEqual(chunks, [last, first, middle])
+
+    def test_nested_chunk_does_not_shorten_coverage_before_an_overlap(self) -> None:
+        chunks = [self.chunk(4, 10), self.chunk(6, 8), self.chunk(9, 14)]
+        self.assertIs(is_evidence_unit_covered(self.unit, chunks), True)
+
+    def test_duplicate_chunks_cannot_fill_a_one_character_gap(self) -> None:
+        left, right = self.chunk(5, 9), self.chunk(10, 14)
+        self.assertIs(is_evidence_unit_covered(self.unit, [left, left, right]), False)
+
+    def test_other_documents_and_versions_cannot_fill_a_gap(self) -> None:
+        first, middle, last = self.chunk(5, 8), self.chunk(8, 11), self.chunk(11, 14)
+        for change in ({"doc_id": "D2"}, {"document_version": "v2"}):
+            with self.subTest(**change):
+                chunks = [first, replace(middle, **change), last]
+                self.assertIs(is_evidence_unit_covered(self.unit, chunks), False)
+
+
+class EvidenceCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        document = Document("D1", "重试", "最多再试两次。认证失败立即停止。", "重试.md")
+        self.query = AnnotatedQuery(
+            "q01",
+            "最多再试几次？认证失败怎么办？",
+            [EvidenceUnit("D1", "v1", 0, 7), EvidenceUnit("D1", "v1", 7, 16)],
+        )
+        self.chunks = chunk_document(document, "v1", chunk_size=6)
+
+    def test_coverage_counts_only_fully_covered_units(self) -> None:
+        first, middle, last = self.chunks
+        for chunks, expected in (
+            ([], 0.0),
+            ([first, last], 0.0),
+            ([middle, last], 0.5),
+            ([first, middle, last], 1.0),
+        ):
+            with self.subTest(starts=[chunk.start for chunk in chunks]):
+                coverage = calculate_evidence_coverage(self.query, chunks)
+                self.assertIsInstance(coverage, float)
+                self.assertEqual(coverage, expected)
+
+    def test_duplicate_chunks_do_not_increase_coverage(self) -> None:
+        _, middle, last = self.chunks
+        coverage = calculate_evidence_coverage(self.query, [middle, last, middle])
+        self.assertEqual(coverage, 0.5)
+
+    def test_unanswerable_query_has_no_coverage_score_even_with_results(self) -> None:
+        query = AnnotatedQuery("q02", "每分钟允许发送多少次请求？", [])
+        self.assertIsNone(calculate_evidence_coverage(query, []))
+        self.assertIsNone(calculate_evidence_coverage(query, self.chunks))
 
 
 if __name__ == "__main__":
