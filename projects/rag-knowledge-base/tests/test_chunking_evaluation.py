@@ -1,22 +1,35 @@
-"""验证切块评测的标注读取、原文回查和证据覆盖判断。"""
+"""验证标注读取、原文回查、证据覆盖以及单题和批量切块评测。"""
 
 import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
+import numpy as np
+from llm_shared.budgeter import Budgeter, BudgetRejectedError, BudgetRejectionReason
+
+from rag_knowledge_base import chunking_evaluation
 from rag_knowledge_base.chunking import Chunk, chunk_document
 from rag_knowledge_base.chunking_evaluation import (
     AnnotatedQuery,
+    ChunkingQueryEvaluation,
     EvidenceUnit,
     calculate_evidence_coverage,
+    evaluate_chunking_queries,
+    evaluate_chunking_query,
     get_evidence_text,
     is_evidence_unit_covered,
     load_chunking_annotations,
 )
 from rag_knowledge_base.document import Document
-from rag_knowledge_base.ingest import compute_document_version
+from rag_knowledge_base.ingest import (
+    ChunkingConfig,
+    PreparedCollection,
+    compute_document_version,
+)
+from rag_knowledge_base.vector_retrieval import search_chunk_vectors
 
 
 class ChunkingAnnotationLoaderTests(unittest.TestCase):
@@ -247,6 +260,132 @@ class EvidenceCoverageTests(unittest.TestCase):
         query = AnnotatedQuery("q02", "每分钟允许发送多少次请求？", [])
         self.assertIsNone(calculate_evidence_coverage(query, []))
         self.assertIsNone(calculate_evidence_coverage(query, self.chunks))
+
+
+class ChunkingQueryEvaluationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        document = Document("D1", "重试", "最多三次。认证即停。", "重试.md")
+        chunks = chunk_document(document, "v1", chunk_size=5)
+        first, second = chunks
+        self.collection = PreparedCollection(
+            version="s1",
+            documents_by_id={"D1": document},
+            chunks=chunks,
+            chunk_embeddings={first.chunk_id: [0.0, 1.0], second.chunk_id: [1.0, 0.0]},
+            chunking_config=ChunkingConfig(5, 0, "fixed"),
+        )
+        self.query = AnnotatedQuery(
+            "q01",
+            "最多尝试几次？认证失败怎么办？",
+            [EvidenceUnit("D1", "v1", 0, 5), EvidenceUnit("D1", "v1", 5, 10)],
+        )
+        self.model = Mock(spec=["encode", "get_embedding_dimension"])
+        self.model.encode.return_value = np.array([1.0, 0.0])
+        self.model.get_embedding_dimension.return_value = 2
+        self.budgeter = Mock(spec=Budgeter)
+
+    def evaluate(self, query: AnnotatedQuery, k: int) -> ChunkingQueryEvaluation:
+        return evaluate_chunking_query(
+            query,
+            self.collection,
+            self.model,
+            k=k,
+            reserved_output_tokens=4096,
+            budgeter=self.budgeter,
+        )
+
+    def test_reports_coverage_before_and_after_budget_selection(self) -> None:
+        first, second = self.collection.chunks
+        self.budgeter.check.side_effect = [
+            None,
+            BudgetRejectedError(BudgetRejectionReason.MAX_INPUT_EXCEEDED),
+        ]
+
+        result = self.evaluate(self.query, k=2)
+
+        self.assertEqual(result.query, self.query)
+        self.assertEqual(result.search_results, [(second, 1.0), (first, 0.0)])
+        self.assertEqual(result.evidence_map, {"E1": second})
+        self.assertEqual(result.retrieval_coverage, 1.0)
+        self.assertEqual(result.selected_coverage, 0.5)
+        self.assertEqual(
+            self.budgeter.check.call_args.args[0].reserved_output_tokens, 4096
+        )
+
+    def test_unanswerable_query_keeps_top_k_and_selected_evidence(self) -> None:
+        query = AnnotatedQuery("q19", "每分钟允许发送多少次请求？", [])
+        top = self.collection.chunks[1]
+
+        result = self.evaluate(query, k=1)
+
+        self.assertEqual(result.search_results, [(top, 1.0)])
+        self.assertEqual(result.evidence_map, {"E1": top})
+        self.assertIsNone(result.retrieval_coverage)
+        self.assertIsNone(result.selected_coverage)
+        self.budgeter.check.assert_called_once()
+
+    def test_times_only_vector_search(self) -> None:
+        tracked = Mock()
+        tracked.perf_counter.side_effect = [10.0, 10.25]
+        tracked.search.side_effect = search_chunk_vectors
+        tracked.coverage.side_effect = calculate_evidence_coverage
+        tracked.attach_mock(self.budgeter.check, "check")
+        with (
+            patch.object(chunking_evaluation, "time", tracked),
+            patch.object(chunking_evaluation, "search_chunk_vectors", tracked.search),
+            patch.object(
+                chunking_evaluation, "calculate_evidence_coverage", tracked.coverage
+            ),
+        ):
+            result = self.evaluate(self.query, k=1)
+
+        self.assertEqual(result.elapsed_seconds, 0.25)
+        self.assertEqual(
+            [call[0] for call in tracked.mock_calls],
+            ["perf_counter", "search", "perf_counter", "coverage", "check", "coverage"],
+        )
+
+    def test_batch_preserves_query_order_and_uses_the_same_limits(self) -> None:
+        unanswerable = AnnotatedQuery("q19", "每分钟允许发送多少次请求？", [])
+
+        results = evaluate_chunking_queries(
+            [unanswerable, self.query],
+            self.collection,
+            self.model,
+            k=1,
+            reserved_output_tokens=512,
+            budgeter=self.budgeter,
+        )
+
+        self.assertEqual(
+            [result.query for result in results], [unanswerable, self.query]
+        )
+        self.assertEqual([len(result.search_results) for result in results], [1, 1])
+        self.assertEqual(
+            [
+                (result.retrieval_coverage, result.selected_coverage)
+                for result in results
+            ],
+            [(None, None), (0.5, 0.5)],
+        )
+        requests = [call.args[0] for call in self.budgeter.check.call_args_list]
+        self.assertEqual(
+            [request.reserved_output_tokens for request in requests], [512, 512]
+        )
+
+    def test_empty_batch_skips_encoding_and_budget_checks(self) -> None:
+        results = evaluate_chunking_queries(
+            [],
+            self.collection,
+            self.model,
+            k=1,
+            reserved_output_tokens=512,
+            budgeter=self.budgeter,
+        )
+
+        self.assertEqual(results, [])
+        self.model.encode.assert_not_called()
+        self.budgeter.check.assert_not_called()
 
 
 if __name__ == "__main__":

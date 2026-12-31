@@ -1,11 +1,17 @@
 import json
+import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from llm_shared.budgeter import Budgeter
+from sentence_transformers import SentenceTransformer
+
 from rag_knowledge_base.chunking import Chunk
 from rag_knowledge_base.document import Document
-from rag_knowledge_base.ingest import compute_document_version
+from rag_knowledge_base.evidence import select_evidence
+from rag_knowledge_base.ingest import PreparedCollection, compute_document_version
+from rag_knowledge_base.vector_retrieval import search_chunk_vectors
 
 
 @dataclass
@@ -123,3 +129,69 @@ def calculate_evidence_coverage(
         if is_evidence_unit_covered(unit, chunks):
             cnt += 1
     return cnt / len(query.evidence_units)
+
+
+@dataclass
+class ChunkingQueryEvaluation:
+    query: AnnotatedQuery
+    search_results: list[tuple[Chunk, float]]
+    evidence_map: dict[str, Chunk]
+    retrieval_coverage: float | None
+    selected_coverage: float | None
+    elapsed_seconds: float
+
+
+def evaluate_chunking_query(
+    query: AnnotatedQuery,
+    collection: PreparedCollection,
+    model: SentenceTransformer,
+    *,
+    k: int,
+    reserved_output_tokens: int,
+    budgeter: Budgeter,
+) -> ChunkingQueryEvaluation:
+    start = time.perf_counter()
+    search_results = search_chunk_vectors(
+        model, collection.chunks, collection.chunk_embeddings, query.text, k
+    )
+    end = time.perf_counter()
+    searched_chunks = [chunk for chunk, _ in search_results]
+    evidence_coverage = calculate_evidence_coverage(query, searched_chunks)
+    evidence_map = select_evidence(
+        query.text, searched_chunks, reserved_output_tokens, budgeter
+    )
+    selected_evidence_coverage = calculate_evidence_coverage(
+        query, [chunk for chunk in evidence_map.values()]
+    )
+    return ChunkingQueryEvaluation(
+        query=query,
+        search_results=search_results,
+        evidence_map=evidence_map,
+        retrieval_coverage=evidence_coverage,
+        selected_coverage=selected_evidence_coverage,
+        elapsed_seconds=end - start,
+    )
+
+
+def evaluate_chunking_queries(
+    queries: list[AnnotatedQuery],
+    collection: PreparedCollection,
+    model: SentenceTransformer,
+    *,
+    k: int,
+    reserved_output_tokens: int,
+    budgeter: Budgeter,
+) -> list[ChunkingQueryEvaluation]:
+    results = []
+    for query in queries:
+        results.append(
+            evaluate_chunking_query(
+                query,
+                collection,
+                model,
+                k=k,
+                reserved_output_tokens=reserved_output_tokens,
+                budgeter=budgeter,
+            )
+        )
+    return results
