@@ -10,7 +10,12 @@ from sentence_transformers import SentenceTransformer
 from rag_knowledge_base.chunking import Chunk
 from rag_knowledge_base.document import Document
 from rag_knowledge_base.evidence import select_evidence
-from rag_knowledge_base.ingest import PreparedCollection, compute_document_version
+from rag_knowledge_base.ingest import (
+    ChunkingConfig,
+    PreparedCollection,
+    compute_document_version,
+    prepare_collection,
+)
 from rag_knowledge_base.vector_retrieval import search_chunk_vectors
 
 
@@ -195,3 +200,58 @@ def evaluate_chunking_queries(
             )
         )
     return results
+
+
+def prepare_collection_for_evaluation(
+    documents: list[Document],
+    version: str,
+    model: SentenceTransformer,
+    *,
+    chunk_size: int,
+    strategy: str,
+) -> tuple[PreparedCollection, float]:
+    start = time.perf_counter()
+    prepared_collection = prepare_collection(
+        documents, version, model, chunk_size=chunk_size, strategy=strategy
+    )
+    end = time.perf_counter()
+    return prepared_collection, end - start
+
+
+@dataclass
+class ChunkingStrategyEvaluation:
+    chunking_config: ChunkingConfig
+    chunk_count: int
+    preparation_seconds: float
+    query_results: list[ChunkingQueryEvaluation]
+
+
+def evaluate_chunking_strategy(
+    documents: list[Document],
+    queries: list[AnnotatedQuery],
+    version: str,
+    model: SentenceTransformer,
+    *,
+    chunk_size: int,
+    strategy: str,
+    k: int,
+    reserved_output_tokens: int,
+    budgeter: Budgeter,
+) -> ChunkingStrategyEvaluation:
+    prepared_collection, preparation_seconds = prepare_collection_for_evaluation(
+        documents, version, model, chunk_size=chunk_size, strategy=strategy
+    )
+    query_results = evaluate_chunking_queries(
+        queries,
+        prepared_collection,
+        model,
+        k=k,
+        reserved_output_tokens=reserved_output_tokens,
+        budgeter=budgeter,
+    )
+    return ChunkingStrategyEvaluation(
+        chunking_config=prepared_collection.chunking_config,
+        chunk_count=len(prepared_collection.chunks),
+        preparation_seconds=preparation_seconds,
+        query_results=query_results,
+    )

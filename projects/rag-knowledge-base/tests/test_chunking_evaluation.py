@@ -1,4 +1,4 @@
-"""验证标注读取、原文回查、证据覆盖以及单题和批量切块评测。"""
+"""验证标注读取、原文回查、证据覆盖、资料准备以及单题和批量切块评测。"""
 
 import json
 import unittest
@@ -19,9 +19,11 @@ from rag_knowledge_base.chunking_evaluation import (
     calculate_evidence_coverage,
     evaluate_chunking_queries,
     evaluate_chunking_query,
+    evaluate_chunking_strategy,
     get_evidence_text,
     is_evidence_unit_covered,
     load_chunking_annotations,
+    prepare_collection_for_evaluation,
 )
 from rag_knowledge_base.document import Document
 from rag_knowledge_base.ingest import (
@@ -262,6 +264,52 @@ class EvidenceCoverageTests(unittest.TestCase):
         self.assertIsNone(calculate_evidence_coverage(query, self.chunks))
 
 
+class CollectionPreparationEvaluationTests(unittest.TestCase):
+    def test_times_the_entire_preparation_call(self) -> None:
+        tracked = Mock()
+        tracked.perf_counter.side_effect = [10.0, 10.25]
+        with (
+            patch.object(chunking_evaluation, "time", tracked),
+            patch.object(chunking_evaluation, "prepare_collection", tracked.prepare),
+        ):
+            collection, elapsed = prepare_collection_for_evaluation(
+                [], "s1", Mock(), chunk_size=31, strategy="fixed"
+            )
+
+        self.assertIs(collection, tracked.prepare.return_value)
+        self.assertEqual(elapsed, 0.25)
+        self.assertEqual(
+            [call[0] for call in tracked.mock_calls],
+            ["perf_counter", "prepare", "perf_counter"],
+        )
+
+    def test_reencodes_all_chunks_on_each_run(self) -> None:
+        document = Document("D1", "重试", "先等。再试。", "重试.md")
+        model = Mock(max_seq_length=32)
+        model.tokenizer.return_value = {"input_ids": [1, 2]}
+        model.get_embedding_dimension.return_value = 2
+        model.encode.return_value = np.array([1.0, 0.0])
+
+        for version in ("s1", "s2"):
+            with self.subTest(version=version):
+                model.encode.reset_mock()
+                collection, _ = prepare_collection_for_evaluation(
+                    [document], version, model, chunk_size=4, strategy="recursive"
+                )
+
+                self.assertEqual(collection.version, version)
+                self.assertEqual(
+                    collection.chunking_config, ChunkingConfig(4, 0, "recursive")
+                )
+                self.assertEqual(
+                    [c.text for c in collection.chunks], ["先等。", "再试。"]
+                )
+                self.assertEqual(model.encode.call_count, 2)
+                self.assertCountEqual(
+                    collection.chunk_embeddings, [c.chunk_id for c in collection.chunks]
+                )
+
+
 class ChunkingQueryEvaluationTests(unittest.TestCase):
     def setUp(self) -> None:
         document = Document("D1", "重试", "最多三次。认证即停。", "重试.md")
@@ -386,6 +434,54 @@ class ChunkingQueryEvaluationTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.model.encode.assert_not_called()
         self.budgeter.check.assert_not_called()
+
+    def test_strategy_prepares_once_and_reports_the_shared_collection(self) -> None:
+        documents = list(self.collection.documents_by_id.values())
+        queries = [
+            self.query,
+            AnnotatedQuery("q02", "认证失败怎么办？", self.query.evidence_units[1:]),
+            AnnotatedQuery("q19", "每分钟允许发送多少次请求？", []),
+        ]
+        with (
+            patch.object(
+                chunking_evaluation,
+                "prepare_collection_for_evaluation",
+                return_value=(self.collection, 0.75),
+            ) as prepare,
+            patch.object(
+                chunking_evaluation,
+                "evaluate_chunking_query",
+                wraps=evaluate_chunking_query,
+            ) as evaluate,
+        ):
+            result = evaluate_chunking_strategy(
+                documents,
+                queries,
+                "s1",
+                self.model,
+                chunk_size=5,
+                strategy="fixed",
+                k=1,
+                reserved_output_tokens=512,
+                budgeter=self.budgeter,
+            )
+
+        prepare.assert_called_once_with(
+            documents, "s1", self.model, chunk_size=5, strategy="fixed"
+        )
+        self.assertEqual(evaluate.call_count, len(queries))
+        for call in evaluate.call_args_list:
+            self.assertIs(call.args[1], self.collection)
+        self.assertIs(result.chunking_config, self.collection.chunking_config)
+        self.assertEqual(result.chunk_count, 2)
+        self.assertEqual(result.preparation_seconds, 0.75)
+        self.assertEqual([r.query for r in result.query_results], queries)
+        self.assertEqual(
+            [r.selected_coverage for r in result.query_results], [0.5, 1.0, None]
+        )
+        self.assertEqual(
+            self.budgeter.check.call_args.args[0].reserved_output_tokens, 512
+        )
 
 
 if __name__ == "__main__":
